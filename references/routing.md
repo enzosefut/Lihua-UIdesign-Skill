@@ -32,7 +32,7 @@
 ```
 
 ```sh
-SKILL=/Users/zhangjinglin/.codex/skills/lihua-ui-design-precision-v7-image
+SKILL="$HOME/.codex/skills/lihua-ui-design-precision-image"
 TASK=/absolute/path/to/task
 ROUTE="$SKILL/scripts/workflow.py"
 python3 "$ROUTE" init "$TASK" --family '课后练习' --manifest "$TASK/prd-screens.json"

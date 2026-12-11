@@ -2,6 +2,8 @@
 
 ## 未发布
 
+2026-12-11 · 将技能目录和调用名从 `lihua-ui-design-precision-v7-image` 改为 `lihua-ui-design-precision-image`，使名称独立于内部迭代编号。调用时使用新名字，已有任务继续使用原任务目录。涉及 `SKILL.md`、`agents/openai.yaml` 和 `references/{routing,workflow}.md`。已验证新名字能接续更名前创建的任务，70 项自动测试通过。
+
 ## 1.0.0 · 2026-12-11
 
 首个发布版基于内部第 7 次迭代。可以从梨花 App 需求文档生成并审核全部页面和状态，再按需为指定页面探索其他方案。
