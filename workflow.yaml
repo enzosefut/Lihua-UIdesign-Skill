@@ -1,0 +1,19 @@
+# 顶层 YAML 键，值使用 JSON 兼容写法。
+schema_version: 1
+
+# 先完成清单内所有页面和状态。全部成图审核通过后，单独探索用户点名的页面。
+route.production: ["refine", "present", "extend", "deliver"]
+route.page_exploration: ["explore"]
+
+step.refine: "references/steps/refine.md"
+step.present: "references/steps/present.md"
+step.extend: "references/steps/extend.md"
+step.explore: "references/steps/explore.md"
+step.deliver: "references/steps/deliver.md"
+
+# 列出各阶段的证据检查顺序。每个状态独立核对制作许可。
+evidence.refine: ["page_base", "apply_selected_design"]
+evidence.present: ["sample_presentation"]
+evidence.extend: ["state_permission", "page_state"]
+evidence.explore: ["exploration_request", "exploration_candidate", "exploration_decision"]
+evidence.deliver: ["delivery_package", "delivery_review", "delivery_submission"]

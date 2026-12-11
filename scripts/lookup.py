@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Search the current Lihua component and App page sources for one image run."""
+
+import argparse
+import hashlib
+import json
+import struct
+from datetime import datetime, timezone
+from pathlib import Path
+
+from shared import digest, expect, lock, read_json, safe_id, write_json
+
+
+DESIGN_ROOT = Path.home() / ".codex/skills/lihua-design-system"
+GALLERY_ROOT = Path.home() / "Documents/梨花需求处理/APP UI图库"
+RECEIPTS = {"design-system": "ds.json", "gallery": "gallery.json"}
+ROOTS = {"design-system": DESIGN_ROOT, "gallery": GALLERY_ROOT}
+
+
+def _words(values):
+    return [value.strip() for value in values if value.strip()]
+
+
+def _run(task, run_id, *, prepared=False):
+    safe_id(run_id)
+    directory = task / "runs" / run_id
+    expect(directory == directory.resolve(), f"生图轮次目录不能通过符号链接重定向：{directory}")
+    path = directory / "run.json"
+    expect(path.is_file() and not path.is_symlink(), f"找不到本轮清单：{path}")
+    run = read_json(path)
+    expect(isinstance(run, dict), f"生图轮次清单格式无效：{path}")
+    expect(run.get("id") == run_id, f"生图轮次 ID 与目录不符：{run_id}")
+    if prepared:
+        expect(run.get("status") == "prepared", f"只能为已准备但尚未生图的轮次查询：{run_id}")
+    fields = {key: run.get(key) for key in ("id", "kind", "page", "screen")}
+    expect(all(isinstance(value, str) and value.strip() for value in fields.values()),
+           f"生图轮次缺少身份字段：{run_id}")
+    return directory, {"task": str(task), **fields}
+
+
+def _source_path(root, relative):
+    relative = Path(relative)
+    expect(not relative.is_absolute() and ".." not in relative.parts,
+           f"来源索引包含无效相对路径：{relative}")
+    path = (root / relative).resolve()
+    expect(path.is_relative_to(root), f"来源路径超出查询目录：{path}")
+    return path
+
+
+def _read_source(path, sources):
+    expect(path.is_file(), f"找不到来源文件：{path}")
+    sources[str(path)] = digest(path)
+    return read_json(path)
+
+
+def _score(terms, fields):
+    fields = [str(value).casefold() for value in fields if value]
+    # A node ID, variant name, or full page name should beat a substring hit.
+    return sum(2 if term in fields else int(any(term in field for field in fields))
+               for term in (word.casefold() for word in terms))
+
+
+def _design_hits(root, query, sources):
+    catalog = _read_source(_source_path(root, "catalog.json"), sources)
+    styles = _read_source(_source_path(root, "data/typography.json"), sources)
+    styles_by_id = {style["id"]: style for style in styles}
+    hits = []
+    for variant in catalog:
+        score = _score(query["terms"], (
+            variant["family"], variant["name"], variant["id"], variant["familyId"],
+            variant["key"], variant.get("scope"),
+            *(slot.get("characters") for slot in variant.get("textSlots", [])),
+        ))
+        if not score:
+            continue
+        relative = variant.get("imagegenInput")
+        path = _source_path(root, relative) if relative else None
+        hits.append({
+            "id": variant["id"],
+            "family": variant["family"],
+            "family_id": variant["familyId"],
+            "variant": variant["name"],
+            "key": variant["key"],
+            "scope": variant.get("scope"),
+            "figma_url": variant["url"],
+            "logical_size": [variant["w"], variant["h"]],
+            "scale": variant.get("scale"),
+            "tree": variant.get("tree"),
+            "text_slots": [
+                {**slot, "style": styles_by_id.get(slot.get("textStyleId"))}
+                for slot in variant.get("textSlots", [])
+            ],
+            "path": str(path) if path else None,
+            "exists": path.is_file() if path else False,
+            "score": score,
+        })
+    hits.sort(key=lambda item: (-item["score"], not item["exists"], item["id"]))
+    return hits, {}
+
+
+def _module_key(modules, value):
+    if value in modules:
+        return value
+    for key, record in modules.items():
+        if value == record["id"]:
+            return key
+    raise ValueError(f"图库模块不存在：{value}。可选模块：{', '.join(modules)}")
+
+
+def _gallery_hits(root, query, sources):
+    index = root / "_taxonomy" if (root / "_taxonomy").is_dir() else root
+    routing = _read_source(_source_path(root, index.relative_to(root) / "modules-catalog.json"),
+                           sources)
+    modules = routing["modules"]
+    secondary = {_module_key(modules, key) for key in query["secondary"]}
+    if query["all"]:
+        indexes = ["page-index.slim.json"]
+    else:
+        indexes = [modules[_module_key(modules, key)]["file"] for key in query["modules"]]
+    pages = {}
+    for name in dict.fromkeys(indexes):
+        source = _source_path(root, index.relative_to(root) / name)
+        for item in _read_source(source, sources)["pages"]:
+            pages[(item["f"], item["n"])] = item
+
+    hits = []
+    for (version, name), page in pages.items():
+        tags = page.get("u", [])
+        if page.get("p") in {"assets", "assets-ui"}:
+            continue
+        if secondary and secondary.isdisjoint(page.get("s", [])):
+            continue
+        if query["ui"] and set(query["ui"]).isdisjoint(tags):
+            continue
+        score = _score(query["terms"], (name, *tags))
+        if query["terms"] and not score:
+            continue
+        relative = Path(version) / (name + ".png")
+        path = _source_path(root, relative)
+        hits.append({
+            "id": relative.as_posix(),
+            "version": version,
+            "page": name,
+            "module": page.get("p"),
+            "secondary": page.get("s", []),
+            "ui": tags,
+            "path": str(path),
+            "exists": path.is_file(),
+            "score": score,
+        })
+    hits.sort(key=lambda item: (-item["score"], not item["exists"], item["id"]))
+    return hits, {"index_version": routing.get("v"), "generated_at": routing.get("generatedAt")}
+
+
+def _search(category, root, query):
+    expect(root.is_dir() and root == root.resolve(), f"来源目录不可用：{root}")
+    expect(query["limit"] > 0, "候选数量必须大于 0")
+    expect(query["terms"] or category == "gallery" and query["ui"],
+           "请提供本轮关键词，或图库界面形态")
+    if category == "gallery":
+        expect(bool(query["all"]) != bool(query["modules"]), "请指定图库模块或全库范围")
+        search = _gallery_hits
+    else:
+        search = _design_hits
+    sources = {}
+    hits, version = search(root, query, sources)
+    return {
+        "category": category,
+        "root": str(root),
+        "query": query,
+        "sources": sources,
+        "version": version,
+        "total_matches": len(hits),
+        "candidates": hits[:query["limit"]],
+    }
+
+
+def _png_size(path):
+    expect(path.suffix.lower() == ".png" and path.is_file(), f"找不到原始 PNG：{path}")
+    with path.open("rb") as file:
+        header = file.read(24)
+    expect(len(header) == 24 and header[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR",
+           f"来源文件缺少 PNG 图像头：{path}")
+    width, height = struct.unpack(">II", header[16:])
+    expect(width > 0 and height > 0, f"原始 PNG 尺寸无效：{path}")
+    return [width, height]
+
+
+def _selection(result, choices):
+    root = Path(result["root"])
+    candidates = {candidate["id"]: candidate for candidate in result["candidates"]}
+    selected = []
+    selected_ids = set()
+    for candidate_id, note in choices:
+        expect(isinstance(note, str) and note.strip(), f"请填写本轮使用理由：{candidate_id}")
+        expect(candidate_id not in selected_ids, f"选图重复：{candidate_id}")
+        expect(candidate_id in candidates, f"选图不在本轮候选中：{candidate_id}")
+        candidate = candidates[candidate_id]
+        expect(candidate["exists"], f"索引缺少可用原图：{candidate_id}")
+        path = Path(candidate["path"])
+        expect(path.is_relative_to(root) and path == path.resolve(), f"原图路径已变化：{path}")
+        selected_item = {
+            **candidate, "reason": note.strip(), "png_size": _png_size(path),
+            "sha256": digest(path),
+        }
+        if result["category"] == "design-system":
+            expect(candidate["tree"], f"组件缺少原始节点数据：{candidate_id}")
+            tree_path = _source_path(root, candidate["tree"])
+            tree_sources = {}
+            tree = _read_source(tree_path, tree_sources)
+            expect(tree.get("id") == candidate_id, f"组件原始节点 ID 不一致：{tree_path}")
+            selected_item["tree_source"] = tree_sources
+        selected.append(selected_item)
+        selected_ids.add(candidate_id)
+    return selected
+
+
+def _integrity(record):
+    content = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _receipt(run, result, choices, queried_at):
+    record = {
+        "run": run, "queried_at": queried_at, "result": result,
+        "selected": _selection(result, choices),
+    }
+    return {**record, "receipt_sha256": _integrity(record)}
+
+
+def _load(directory, run, category, *, require_selected=True):
+    path = directory / RECEIPTS[category]
+    expect(path.is_file() and not path.is_symlink(), f"本轮缺少查询：{path.name}")
+    record = read_json(path)
+    expect(isinstance(record, dict), f"查询记录格式无效：{path}")
+    stamp = record.pop("receipt_sha256", None)
+    expect(stamp == _integrity(record), f"查询记录已改动，请重新查询：{path}")
+    expect(record["run"] == run, f"查询记录属于其他任务或轮次：{path}")
+    result = record["result"]
+    expect(result["category"] == category, f"查询来源类型不匹配：{path}")
+
+    # Rebuild from the current indexed sources so the receipt never stands in for them.
+    current = _search(category, Path(result["root"]), result["query"])
+    expect(result == current, f"索引、候选或来源路径已变化，请重新查询：{path}")
+    selected = record["selected"]
+    if require_selected:
+        expect(selected, f"本轮查询还未选择适用原图：{path.name}")
+    choices = [(item["id"], item["reason"]) for item in selected]
+    expect(selected == _selection(current, choices), f"选中的原图或节点已变化，请重新查询：{path}")
+    return record
+
+
+def validate(task: Path, run_id: str) -> dict[str, list[str]]:
+    """Validate both receipts without taking the task lock or writing files."""
+    directory, run = _run(task.expanduser().resolve(), run_id)
+    records = {category: _load(directory, run, category) for category in RECEIPTS}
+    return {
+        category.replace("-", "_"): [item["path"] for item in record["selected"]]
+        for category, record in records.items()
+    }
+
+
+def _add_choices(parser, *, required=False):
+    parser.add_argument("--choose", action="append", nargs=2, default=[], required=required,
+                        metavar=("ID", "理由"), help="选择本轮候选与具体用途，可重复")
+
+
+def _parse(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest="action", required=True)
+    for category, description in (("design-system", "查询梨花组件与字号规范"),
+                                  ("gallery", "查询梨花 App 页面截图")):
+        search = actions.add_parser(category, help=description)
+        search.add_argument("task", type=Path)
+        search.add_argument("run_id")
+        search.add_argument("--root", type=Path, default=ROOTS[category])
+        search.add_argument("--term", action="append", default=[], help="关键词，可重复")
+        search.add_argument("--limit", type=int, default=12, help="最多显示的候选数量")
+        _add_choices(search)
+        if category == "gallery":
+            scope = search.add_mutually_exclusive_group(required=True)
+            scope.add_argument("--module", action="append", default=[], help="主模块，可重复")
+            scope.add_argument("--all", action="store_true", help="查询全库瘦索引")
+            search.add_argument("--secondary", action="append", default=[], help="按次模块筛选")
+            search.add_argument("--ui", action="append", default=[], help="按界面形态筛选")
+    select = actions.add_parser("select", help="从同轮已查询的候选中选图")
+    select.add_argument("task", type=Path)
+    select.add_argument("run_id")
+    select.add_argument("category", choices=RECEIPTS)
+    _add_choices(select, required=True)
+    return parser, parser.parse_args(argv)
+
+
+def main(argv=None):
+    parser, args = _parse(argv)
+    task = args.task.expanduser().resolve()
+    try:
+        expect(task.is_dir(), f"任务目录不存在：{task}")
+        with lock(task):
+            directory, run = _run(task, args.run_id, prepared=True)
+            if args.action == "select":
+                category = args.category
+                previous = _load(directory, run, category, require_selected=False)
+                result = previous["result"]
+                queried_at = previous["queried_at"]
+            else:
+                category = args.action
+                query = {"terms": _words(args.term), "limit": args.limit}
+                if category == "gallery":
+                    query.update(modules=_words(args.module), all=args.all,
+                                 secondary=_words(args.secondary), ui=_words(args.ui))
+                result = _search(category, args.root.expanduser().resolve(), query)
+                queried_at = datetime.now(timezone.utc).isoformat()
+            record = _receipt(run, result, args.choose, queried_at)
+            path = directory / RECEIPTS[category]
+            write_json(path, record)
+        print(json.dumps({"receipt": str(path), **record}, ensure_ascii=False, indent=2))
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

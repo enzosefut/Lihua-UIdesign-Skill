@@ -1,0 +1,69 @@
+# 梨花 UI 设计技能修改日志
+
+## 未发布
+
+## 1.0.0 · 2026-12-11
+
+首个发布版基于内部第 7 次迭代。可以从梨花 App 需求文档生成并审核全部页面和状态，再按需为指定页面探索其他方案。
+
+本次在 `SKILL.md` 加入发布版本和维护方法，在 `agents/openai.yaml` 显示发布版本，并在技能根目录用 Git 管理版本。目录名和调用名沿用 `lihua-ui-design-precision-v7-image`，已有任务可继续接续。`.gitignore` 排除系统文件和 Python 缓存。首版标签为 `v1.0.0`，70 项现有自动测试通过。
+
+## 首次发布前的内部迭代
+
+### 2026-12-08 · lihua-ui-design-precision-v7-image、general-ui-design · B 主流程与按页 A 探索
+
+- 新增独立的 v7 与「通用 UI 设计」。v7 先按需求逐页出 B 基准与状态，当前有效 B 成图按计划屏号去重过半后，用户可选择已展示页面做局部 A。保留原 B，选定候选后只重做目标页 B 及依赖状态。记录用户的实际决定，区分制作许可、样板认可、阶段展示与交付。
+- 将需求清单、两次真实查询、生成前设计、输入组织、单屏调用、整页审核、按需修订、依赖查询和打包分开实现。每次 B 基准、B 状态及其修订、正式 A 必须留下本次的两份查询记录；所有候选和修订均需逐屏设计及实图评审。通用技能内整理 OJO 的布局、排字和审图方法，具体规范由调用项目提供。
+- 涉及 `lihua-ui-design-precision-v7-image/{SKILL.md,agents/openai.yaml,references/,scripts/,tests/}` 与 `general-ui-design/{SKILL.md,agents/openai.yaml}`。保留原版技能和任务，单独建立 v7 的清单、证据与交付路径。
+- 验证：两份技能通过 quick_validate，新的本地 Codex app server 已列出 v7 和通用技能。安装目录 35 项回归通过；模拟调用覆盖只走 B、指定单页 A 后回 B 及部分重做、逐屏授权、双查询、修订和交付。用本机真实组件库与图库跑到生图前，核对两份本轮凭证及实图输入。此轮未执行真实 ImageGen，未进行真实出图的视觉验收。
+
+### 2026-12-08 · lihua-ui-design-precision-v7-image · 将通用 UI 设计收回 v7 内部
+
+按用户确认的组织方式，通用 UI 设计作为 v7 的内部文件包随 v7 分发。原顶层 general-ui-design 技能入口及其 agents/openai.yaml 已撤下。OJO 的逐屏布局、排字及整页评审方法分别放在 lihua-ui-design-precision-v7-image/references/general-ui-design/{before-generation,after-generation}.md。v7 的 SKILL.md 和 references/image-actions.md 按调用阶段直接读取对应文件。
+
+已核对两处入口的本地链接，v7 通过技能格式校验及 35 项回归测试；刷新 Codex 技能清单后仍可发现 v7，通用 UI 设计不再单列。
+
+### 2026-12-08 · lihua-ui-design-precision-v7-image · 对齐十项动作的源文件索引
+
+在 lihua-ui-design-precision-v7-image/SKILL.md 对齐已确认的 1–10 号共用动作，补充方法与实现入口。需求拆解列为动作 1，单次生图的开单移到动作 2 前单独说明，方便按序号审查。已验证十项编号、主文件全部本地链接及技能格式。
+
+### 2026-12-08 · lihua-ui-design-precision-v7-image · 对齐 v6 的工作流入口和维护结构
+
+- 按用户要求沿用 v6 的文件组织和操作习惯。在 v7 根目录恢复实际参与路由的 `workflow.yaml` 与指向本库共享修改记录的 `CHANGELOG.md`。恢复 `references/steps/{refine,present,extend,explore,deliver}.md` 和 `references/{workflow,library,imagegen-inputs,design-quality,quality-gates,screen-checklist}.md`。v7 的 `lookup.md` 作为原链接的导航，组件规范引用已有设计系统，图库检索在 `library.md` 维护。
+- `scripts/{workflow,route_manifest,stage_checks}.py` 依据当前范围、用户决定、每屏证据及包件计算下一步，支持只读 next、status 输出 workflow-status.yaml、check / complete。工作流仍从 B 开始，A 仍须用户点名。v6 的只读图库预查 `scripts/search_library.py` 和用户决定来源读取继续沿用，不能代替 v7 本轮两份正式查询凭证。
+- `scripts/{image_actions,delivery,delivery_package}.py` 接续原有的中断恢复、获准尺寸处理与原图留存、阶段检查、最终签审及包件核验；明确缩减交付屏范围时保留历史版本。所有正式 B 基准、状态、返修及正式 A 仍逐轮实际查组件与图库，使用 v7 内置通用 UI 设计，按已核实的提示词与实图调用 ImageGen 后才做审图和修订。
+- 验证：在已安装目录运行 tests/ 的 50 项自动测试全部通过，quick_validate 及本地文档链接检查通过。另用真实梨花组件目录和 App 图库核验了 B 默认入口、状态文件、缺图库查询阻断和双查询后生成真实调用参数。此轮未实际调用 ImageGen。
+
+### 2026-12-08 · lihua-ui-design-precision-v7-image · 全量页面制作与指定页面的方案探索
+
+- 根据用户纠正，将入口、分步说明、配置、命令、状态、生成提示词和展示画布中的阶段简称改为实际动作。全部计划内的页面基准图和状态图产出并完成主代理审图后，用户可对已经看过的页面点名探索；保留或选用候选的决定独立于制作完成、整套终审与交付。已制作但被用户指出需要改进的页面可参与探索。
+- 涉及本技能 SKILL.md、agents/openai.yaml、workflow.yaml、references/、scripts/{workflow,route_manifest,image_actions,stage_checks,delivery}.py 和 tests/ 中对应的回归。新任务记录使用完整语义，原有决定、历史查询凭证、已生成图片和历史提示词按原证据接续。各次正式生图的双查询、通用 UI 设计与实图复审继续执行。
+- 安装目录通过技能格式校验、54 项自动测试和 140 个本地链接与锚点检查。另从修改前版本的模拟任务接续已选候选，核对原始凭证和交付包版本可回查。此轮未实际调用 ImageGen。
+
+### 2026-12-08 · lihua-ui-design-precision-v7-image · 明确需求文档入口与出图方式
+
+更新本技能 SKILL.md 的描述和出图步骤、agents/openai.yaml 的技能选择器文案，以及 references/imagegen-inputs.md 和 references/image-actions.md 的调用说明。用户提供梨花 App 产品需求文档后，先依规范生成并逐屏审核全部页面基准图与状态图；用户点名后再为指定页探索候选方案。所有生成和修图均经 imagegen 技能，包括纯文字方向示意。已验证技能格式、选择器元数据及相关文档链接，安装目录 54 项回归测试通过。本次为描述和调用说明更新，未调用 ImageGen。
+
+### 2026-12-08 · lihua-ui-design-precision-v7-image · 统一技能自称与版本标注
+
+根据用户反馈，技能正文和任务提示统一使用「梨花 UI 设计技能」「本技能」或直接说明动作；选择器以括号单列版本，安装与调用标识、任务格式、锁文件和版本迁移保留必要的版本号。涉及本技能 SKILL.md、agents/openai.yaml、references/{workflow,delivery,image-actions,general-ui-design/before-generation}.md、scripts/{shared,stage_checks,workflow}.py 和 tests/test_integration.py 中的名称、提示或说明。已核对内部自称、调用名、迁移锚点和本地文件引用，技能格式校验及 54 项回归测试通过。
+
+### 2026-12-08 · lihua-ui-design-precision-v7-image · 内置 OJO 的布局、排字与审图方法
+
+对照已取得的 OJO-Design-Skills-main 原包中 app-ui-ux-best-practices 的设计主文、visual-tokens.md 和 design-audit.md，将适合移动端整屏设计的做法改写进本技能 references/general-ui-design/{before-generation,after-generation}.md；在同包 sources/ojo-app-ui.md 附对应原文选段与完整 MIT 声明。用户无需额外安装 OJO。排版数值和组件变体来自项目当轮查询；逐屏设计与审图继续使用既有字段。已隔离复制内部文件包核验全部链接、设计与审图字段，逐段比对 8 处原文和许可。技能格式校验及 54 项回归通过，本次未实际生图。
+
+### 2026-12-08 · lihua-ui-design-precision-v7-image · 补充手机布局与排版技巧
+
+依用户要求，继续核对 OJO 原包的 App UI/UX 与编辑式设计方法，在本技能 references/general-ui-design/layout-and-typography.md 中整理 12 个适用场景、具体排法与实图检查点。涵盖任务首屏、目录与结果页、对比布局、状态占位、中英混排、动态数字、文字层级、窄屏重排及内容封面构图。由 before-generation.md 和 after-generation.md 按本屏需要引用，并在 sources/ojo-app-ui.md 补充对应原文。沿用项目实际组件与文字规格和原有逐屏流程。隔离验证了 4 份内置文档的 7 个相对链接、12 条技巧及 25 段原文的一致性；技能格式校验和 54 项回归测试通过。本次修改为设计资料更新，未实际生图。
+
+### 2026-12-08 · lihua-ui-design-precision-v7-image · 需求原型仅供理解，不进入生图输入
+
+按用户要求，在技能描述、SKILL.md 开头、需求拆解与 references/ 中的输入、通用设计、审图及派修说明明确：原型仅说明功能、操作状态和区域的大致位置，理解后转为文字；全部 ImageGen 调用排除原型、文档截图、原型拼板与已知衍生图，核对会话实际附图。移除了将用户原型纳入布局参考及 extra_inputs 的旧指引。scripts/{workflow,prototype_sources,image_actions}.py 登记可取得的原型及已知衍生文件的路径与哈希，核对外部底稿、额外素材和拼板成员的来源，沿已有调用追踪受影响的页面；历史文件保留，干净页面照常使用。新增 tests/test_prototype_sources.py，扩充 tests/test_image_actions.py。安装目录 70 项自动测试、技能格式及 163 个相对链接和锚点通过。外部未登记的变形及隐式上下文仍须实际调用者核验，本次未调用 ImageGen。
+
+### 2026-12-08 · lihua-ui-design-precision-v7-image · 深读 OJO 的结构、排字与编辑案例
+
+根据用户对归纳深度的反馈，扩充 references/general-ui-design/layout-and-typography.md 与 references/general-ui-design/sources/ojo-app-ui.md。保留原 12 个场景，补入版式选择与切换条件、长文和图组、控件与浮层、候选设计的四种切入点，以及朗读、练习选择、回忆录的逐屏推演。对原包示例图 02–08 的结构逐图核对，在来源篇分别标明原文、图像观察与梨花适配，保留 MIT 许可。已与本地原包逐段核对 53 段原文及行号；检查技能内 181 个文件链接与锚点、技能格式和 70 项回归测试。本次为设计资料更新，未调用 ImageGen。
+
+### 2026-12-11 · 修改日志随技能包保存
+
+将技能根目录的 `CHANGELOG.md` 改为独立的 Markdown 文件，收录共享日志中与 v7 有关的 11 条历史记录。今后按 `SKILL.md` 的维护说明在此追加。已逐条核对历史原文，并验证单独复制技能包后可以从 `SKILL.md` 打开本日志。
