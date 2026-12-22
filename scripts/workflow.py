@@ -10,6 +10,8 @@ import tempfile
 
 from approval_source import current_binding, locate_user_event, parse_timestamp, verify_user_event
 from route_manifest import ROUTES, load_route_manifest, render_status_yaml
+import feedback
+import figma_actions as figma
 import prototype_sources
 from shared import digest, expect, lock, read_json, safe_id, write_json
 
@@ -71,6 +73,10 @@ def _load(task):
     workflow = read_json(task / "workflow.json")
     expect(isinstance(workflow, dict) and workflow.get("type") == TYPE,
            "请提供梨花 UI 设计技能的任务目录，其中应包含兼容的 workflow.json")
+    if 'renderer' in workflow or 'figma' in workflow:
+        expect(workflow.get('renderer') == 'hybrid' and
+               figma.target(workflow.get('figma'), optional=True) == workflow['figma'],
+               '混合任务的制作方式或目标配置缺失')
     # Keep historical replies, IDs, times, paths and hashes verbatim. Only the
     # workflow's vocabulary changes; render journals can contain frozen evidence.
     for run in workflow["runs"].values():
@@ -175,6 +181,7 @@ def initialize(task, family, manifest, chat_id=None):
     binding = current_binding(chat_id)
     workflow = {
         "type": TYPE,
+        "feedback_started_at": _now(),
         "family": family,
         "pages": pages,
         "screens": screens,
@@ -192,7 +199,12 @@ def initialize(task, family, manifest, chat_id=None):
         "invalidated": {},
         "amendments": [],
     }
+    # Historical clients send the original checklist without a figma section.
+    # The V1.1 skill always uses init --hybrid, even before a destination exists.
+    if "figma" in manifest:
+        workflow.update(renderer="hybrid", figma=figma.target(manifest["figma"], optional=True))
     _save(task, workflow)
+    feedback.ensure(task)
     return workflow
 
 
@@ -360,6 +372,8 @@ def _current_run(workflow, screen):
 def _image(run):
     if run is None:
         return None
+    if "figma" in run:
+        figma.check_signed(run)
     _current_reads(run["image"], run["sha256"])
     return run["image"]
 
@@ -426,6 +440,10 @@ def _authorize(workflow, kind, page_id, screen, route=None):
                "Use this page's base ID or a separate candidate ID")
     base = _current_run(workflow, page["base"])
     branch = _active_exploration(workflow, page_id)
+    if kind == "base" and base and base.get("figma_stale"):
+        # A stale remote Frame cannot be cloned. Retain the approved local export
+        # for side-by-side comparison while preparing a fresh independent version.
+        base = None
     selected = None
     direction = None
     source = None
@@ -488,6 +506,11 @@ def _authorize(workflow, kind, page_id, screen, route=None):
         "branch": selected["id"] if selected is not None else None,
         "brief": selected["brief"] if selected is not None else None,
     }
+    if workflow.get("renderer") == "hybrid" and kind != "preview":
+        for field, parent in (("base_frame", base), ("direction_frame", direction),
+                              ("source_frame", _run(workflow, source_run) if source_run else None)):
+            if parent:
+                context[field] = parent["figma"]
     scope_revision = _scope_revision(workflow, planned_screen)
     if source and source_run is None and "source_kind" in details:
         context["source_kind"] = details["source_kind"]
@@ -514,6 +537,8 @@ def accept(task, kind, page, screen, run_id, image, image_hash, context):
         "kind": kind, "page": page, "screen": screen, "run_id": run_id,
         "image": image, "sha256": image_hash, "context": context,
     }
+    if workflow.get("renderer") == "hybrid" and kind != "preview":
+        details.update(figma.signed_fields(task, details))
     previous = workflow["runs"].get(run_id)
     if previous is not None:
         expect(all(previous[key] == value for key, value in details.items()),
@@ -853,6 +878,8 @@ def _status(task, workflow=None):
             page_state["exploration"] = {**branch, "candidates": candidates}
         pages.append(page_state)
     result = {"type": TYPE, "family": workflow["family"], "active_chat": workflow["active_chat"],
+              "renderer": workflow.get("renderer", "imagegen"), "figma": workflow.get("figma"),
+              "feedback": feedback.summary(task),
               "production_progress": progress, "pages": pages}
     try:
         images = _collect_images(workflow, complete=True)
@@ -998,6 +1025,13 @@ def _next_step(task, workflow, status, route):
             ) != (branch["id"], branch["base_run"]):
                 continue
         progress = {"prepared": "needs_start", "started": "started", "finished": "needs_review"}[run["status"]]
+        if progress == "needs_review" and run.get("renderer") == "hybrid" and "review" not in run:
+            if not run.get("intent_sha256"):
+                progress = "needs_intent"
+            elif not run.get("captures"):
+                progress = "needs_figma"
+            elif not run["captures"][-1]["passed"]:
+                progress = "needs_correction"
         if progress == "started" and (path.parent / "raw.png").is_file():
             progress = "needs_finish"
         info = {"run_id": run["id"], "run_progress": progress, "kind": kind}
@@ -1006,7 +1040,8 @@ def _next_step(task, workflow, status, route):
     generation_actions = {"generate_or_record_sample": "base", "revise_sample": "base",
                           "refine_selected_design": "base", "generate_or_record_extensions": "state",
                           "generate_or_record_exploration": "candidate"}
-    resume_actions = {"needs_start": "prepare_run_inputs", "started": "check_actual_image_call",
+    resume_actions = {"needs_intent": "review_art_and_record_intent", "needs_figma": "capture_figma",
+                      "needs_correction": "correct_or_reject_figma", "needs_start": "prepare_run_inputs", "started": "check_actual_image_call",
                       "needs_finish": "finish_existing_run", "needs_review": "review_existing_run"}
     for item in available:
         kind = generation_actions.get(item["next_action"])
@@ -1022,7 +1057,8 @@ def _next_step(task, workflow, status, route):
             item["blocker"] = None
             break
     next_item = next((item for item in available if item["status"] == "ready"), available[0])
-    return {**next_item, "available": available, "screens": screens}
+    return {**next_item, "available": available, "screens": screens,
+            "renderer": status["renderer"], "figma": status["figma"], "feedback": status["feedback"]}
 
 
 def _write_status(task, family, result):
@@ -1055,6 +1091,7 @@ def main(argv=None):
     complete.add_argument("--reference", required=True)
     complete.add_argument("--run", action="append")
     complete.add_argument("--version")
+    init.add_argument("--hybrid", action="store_true", help="V1.1 正式制作，使用 ImageGen 与 Figma MCP")
     init.add_argument("--family", required=True)
     init.add_argument("--manifest", type=Path, required=True, help="JSON checklist from the PRD")
     init.add_argument("--chat-id", help="Exact Codex chat UUID when no active chat is provided")
@@ -1087,7 +1124,10 @@ def main(argv=None):
         else:
             with lock(task):
                 workflow = _load(task)
+                sync = feedback.capture_decisions(task, workflow)
                 status = _status(task, workflow)
+                if sync["issues"]:
+                    status["feedback"]["issues"] = sync["issues"]
                 next_step = _next_step(task, workflow, status, route)
                 _write_status(task, status["family"], next_step)
                 result = {**status, **next_step}
@@ -1104,8 +1144,13 @@ def main(argv=None):
             quote = sys.stdin.buffer.read().decode("utf-8") if args.quote_stdin else args.quote
         with lock(task):
             if args.command == "init":
-                state = initialize(task, args.family, read_json(args.manifest), args.chat_id)
+                manifest = read_json(args.manifest)
+                if args.hybrid:
+                    expect(isinstance(manifest, dict), "Manifest must be a JSON object")
+                    manifest.setdefault("figma", {})
+                state = initialize(task, args.family, manifest, args.chat_id)
                 result = {key: state[key] for key in ("type", "family", "pages", "approval_binding", "active_chat")}
+                result.update(renderer=state.get("renderer", "imagegen"), figma=state.get("figma"))
             else:
                 load_route_manifest()
                 workflow = _load(task)
@@ -1119,6 +1164,10 @@ def main(argv=None):
                 else:
                     result = _decision(workflow, args, quote)
                 _save(task, workflow)
+                if args.command in ("decide", "resume"):
+                    sync = feedback.capture_decisions(task, workflow)
+                    if sync["issues"]:
+                        result = {**result, "feedback_issues": sync["issues"]}
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

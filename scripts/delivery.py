@@ -12,6 +12,7 @@ import tempfile
 from urllib.parse import quote
 from zipfile import ZipFile, ZIP_DEFLATED
 
+import figma_actions
 import workflow
 import delivery_package
 import image_actions
@@ -38,6 +39,9 @@ def read_selected(task, items):
         for key in ("context", "call", "size", "revise", "processing", "processing_history"):
             if key in run:
                 evidence[key] = run[key]
+        if run.get("captures"):
+            evidence.update(art=run["art"], intent_sha256=run["intent_sha256"], captures=run["captures"])
+            evidence["figma"] = run["captures"][-1]
         for category, filename in (("design_system", "ds.json"), ("gallery", "gallery.json")):
             receipt_file = task / "runs" / run_id / filename
             expect(run.get("lookup_receipts", {}).get(category) == digest(receipt_file),
@@ -61,8 +65,10 @@ def write_canvas(path, family, entries, partial):
     for row in entries:
         img = quote(row["file"], safe="/")
         title = escape(row["screen"])
+        figma = row["evidence"].get("figma")
+        link = f' · <a href="{escape(figma["url"])}">Figma</a>' if figma else ""
         groups[row["page"]].append(f'<figure><a href="{img}"><img src="{img}" alt="{title}"></a>'
-                                   f'<figcaption>{title}</figcaption></figure>')
+                                   f'<figcaption>{title}{link}</figcaption></figure>')
     body = "".join(f"<section><h2>{escape(page)}</h2><div>{''.join(parts)}</div></section>"
                    for page, parts in groups.items())
     title = escape(family + (" · 已完成的页面与状态" if partial else " · 设计交付"))
@@ -160,6 +166,17 @@ def impact(task, source):
         run = read_json(file)
         if run.get("status") == "accepted":
             refs = {Path(item["path"]).resolve() for item in run.get("inputs", [])}
+            if run.get("captures"):
+                refs.add(Path(run["art"]["image"]).resolve())
+                refs.add(file.parent / "raw.png")
+                for asset in read_json(file.parent / "design-intent.json")["assets"]:
+                    refs.add(Path(asset["path"]).resolve())
+                frame = run["captures"][-1]
+                components = {c["key"] for c in run["lookup"]["design_system"]}
+                nodes = read_json(file.parent / frame["directory"] / "figma-nodes.json")["nodes"]
+                components.update(n.get("main_key") for n in nodes if n.get("main_key"))
+                if str(source) in {frame["url"], *("component:" + k for k in components)}:
+                    found.add(Path(run["image"]).resolve())
             records.append((Path(run["image"]).resolve(), refs))
     while True:
         more = {image for image, refs in records if refs & found} - found
@@ -212,6 +229,7 @@ def check_final_review(folder, certificate):
     signed = read_json(folder / "final-review.json")
     expect(signed.get("manifest_sha256") == digest(folder / "manifest.json"), "交付包必须先做本版终审")
     validate_report(certificate, certificate["version"], signed["review"])
+    figma_actions.verify_delivery(folder.parent.parent, certificate, signed["review"])
 
 
 def record_submission(folder, certificate, reference):
@@ -262,7 +280,7 @@ def main():
             p.add_argument("--quote-file", type=Path)
             p.add_argument("--item-id")
         elif command == "impact":
-            p.add_argument("source", help="任务相对路径或绝对输入路径")
+            p.add_argument("source", help="输入路径、画板完整链接或 component:变体key")
         elif command in ("verify", "submitted"):
             p.add_argument("version")
             p.add_argument("--review" if command == "verify" else "--reference", required=True)
@@ -282,6 +300,7 @@ def main():
             image_actions._main_only(task)
             report = read_json(args.review)
             validate_report(certificate, args.version, report)
+            figma_actions.verify_delivery(task, certificate, report)
             write_json(review_file, {"manifest_sha256": digest(folder / "manifest.json"), "review": report})
             return {"version": args.version, "status": "可提交", "directory": str(folder)}
         return record_submission(folder, certificate, args.reference)

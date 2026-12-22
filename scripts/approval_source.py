@@ -121,12 +121,12 @@ def _matches_quote(text, quote):
     return text in (quote, quote + '\n', quote + '\r\n')
 
 
-def _response_key(payload, quote):
+def _response_key(payload, quote=None):
     if payload.get('type') != 'message' or payload.get('role') != 'user':
         return None
     content = payload.get('content')
     text = _full_text(content, 'input_text')
-    if not _matches_quote(text, quote):
+    if not isinstance(text, str) or not text.strip() or (quote is not None and not _matches_quote(text, quote)):
         return None
     metadata = payload.get('internal_chat_message_metadata_passthrough')
     if not isinstance(metadata, dict) or not _identifier(metadata.get('turn_id')):
@@ -143,7 +143,7 @@ def _response_key(payload, quote):
     return metadata['turn_id'], text
 
 
-def _native_item(record, chat_id, quote):
+def _native_item(record, chat_id, quote=None):
     payload = record['payload']
     if payload.get('type') != 'item_completed' or payload.get('thread_id') != chat_id:
         return None
@@ -153,7 +153,7 @@ def _native_item(record, chat_id, quote):
             not _identifier(turn_id) or not _identifier(item.get('id'))):
         return None
     text = _full_text(item.get('content'), 'text')
-    if not _matches_quote(text, quote):
+    if not isinstance(text, str) or not text.strip() or (quote is not None and not _matches_quote(text, quote)):
         return None
     timestamp = record.get('timestamp')
     parse_timestamp(timestamp)
@@ -161,7 +161,7 @@ def _native_item(record, chat_id, quote):
     return (turn_id, text), locator
 
 
-def _matching_events(path, chat_id, quote):
+def _verified_events(path, chat_id, quote=None):
     matches = []
     responses = Counter()
     try:
@@ -184,29 +184,43 @@ def _matching_events(path, chat_id, quote):
                     key, locator = item
                     if responses[key]:
                         responses[key] -= 1
-                        matches.append(locator)
+                        matches.append((key[1], locator))
     except (OSError, UnicodeError, json.JSONDecodeError):
         raise ApprovalSourceError(READ_ERROR) from None
     return matches
 
 
-def locate_user_event(binding, quote, *, from_chat_id=None, item_id=None, sessions_dir=None):
-    """Resolve the complete text to a unique native user event in one selected chat."""
+def verified_user_messages(binding, chat_id, *, sessions_dir=None):
+    """Return full user text and locators for one caller-selected, bound chat."""
+    _bound_chat_id(binding)
+    chat_id = _chat_uuid(chat_id)
+    return _verified_events(_rollout_path(chat_id, sessions_dir), chat_id)
+
+
+def locate_user_message(binding, quote, *, from_chat_id=None, item_id=None, sessions_dir=None):
+    """Resolve a reply to its exact native text and event locator in the selected chat."""
     bound_chat = _bound_chat_id(binding)
     chat_id = _chat_uuid(from_chat_id) if from_chat_id is not None else bound_chat
     if not isinstance(quote, str) or not quote.strip():
         raise ApprovalSourceError('Pass the full, exact text of the user reply')
     if item_id is not None and not _identifier(item_id):
         raise ApprovalSourceError('Invalid user event item ID')
-    matches = _matching_events(_rollout_path(chat_id, sessions_dir), chat_id, quote)
+    matches = _verified_events(_rollout_path(chat_id, sessions_dir), chat_id, quote)
     if item_id is not None:
-        matches = [event for event in matches if event['item_id'] == item_id]
+        matches = [match for match in matches if match[1]['item_id'] == item_id]
     if not matches:
         raise ApprovalSourceError('No verified user event matches the complete reply in the selected chat. ' + SOURCE_HELP)
     if len(matches) != 1:
         raise ApprovalSourceError('The complete reply is repeated. Identify the intended turn and supply its exact item ID. '
-                                  'Matching locators: ' + json.dumps(matches, ensure_ascii=False))
+                                  'Matching locators: ' + json.dumps([event for _, event in matches], ensure_ascii=False))
     return matches[0]
+
+
+def locate_user_event(binding, quote, *, from_chat_id=None, item_id=None, sessions_dir=None):
+    """Resolve the complete text to a unique native user event in one selected chat."""
+    _, event = locate_user_message(binding, quote, from_chat_id=from_chat_id,
+                                   item_id=item_id, sessions_dir=sessions_dir)
+    return event
 
 
 def verify_user_event(binding, quote, user_event, *, from_chat_id=None, sessions_dir=None):

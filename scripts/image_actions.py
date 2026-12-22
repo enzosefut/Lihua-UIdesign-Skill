@@ -13,6 +13,7 @@ from tempfile import NamedTemporaryFile
 from uuid import uuid4
 from zlib import crc32
 
+import figma_actions as figma
 import lookup
 from prototype_sources import check_inputs
 from shared import digest, expect, lock, read_json, safe_id, write_json
@@ -115,6 +116,8 @@ def open_run(task, kind, page, screen, *, revise=None):
             'status': 'prepared', 'revise': revise, 'scope_revision': scope_revision,
             'actor': 'worker' if revise and kind in ('base', 'state') else 'main',
         }
+        if read_json(task / 'workflow.json').get('renderer') == 'hybrid' and kind != 'preview':
+            run.update(renderer='hybrid', opened_at=datetime.now(timezone.utc).isoformat())
         _directory(task, run['id']).mkdir(parents=True, exist_ok=False)
         return _save(task, run)
 
@@ -346,6 +349,11 @@ def start(task, run_id, plan):
         expect(context.get('scope_revision', 1) == run.get('scope_revision', 1),
                'The prepared run belongs to a retired scope. Open a new run.')
         design = _design(plan, context, run)
+        if figma.hybrid(task, run):
+            run['target'] = figma.target(read_json(task / 'workflow.json')['figma'])
+            size = design.get('logical_size', [375, 812])
+            expect(isinstance(size, list) and len(size) == 2 and all(type(x) is int and x > 0 for x in size),
+                   'logical_size 应为画板逻辑宽高')
         previous = _load(task, run['revise']) if run['revise'] else None
         if previous:
             _verified_image(previous)
@@ -386,6 +394,11 @@ def _png(data):
 
 
 def _verified_image(run):
+    if run.get('art'):
+        formal = Path(run['image'])
+        expect(formal.is_file() and not formal.is_symlink() and digest(formal) == run['sha256'],
+               'Figma 正式导出已变化')
+        run = {**run, **run['art']}
     path = Path(run['image'])
     expect(path.is_file() and not path.is_symlink() and digest(path) == run['sha256'],
            'The run’s selected PNG is missing or changed')
@@ -471,11 +484,15 @@ def _actual_call(run, receipt):
 
 def _verify_recorded_call(task, run):
     _verified_image(run)
+    if figma.hybrid(task, run):
+        figma.verify(task, run)
     _, output = _actual_call(run, run['call'])
     images = [output, {'path': run['image'], 'sha256': run['sha256']}]
     if processing := run.get('processing'):
         images.extend([{'path': processing['source'], 'sha256': processing['source_sha256']},
                        {'path': processing['output'], 'sha256': processing['sha256']}])
+    if run.get('art'):
+        images.append(run['art'])
     _check_reference_inputs(task, run, run['inputs'], outputs=images)
 
 
@@ -543,6 +560,9 @@ def process(task, run_id, receipt):
         _main_only(task)
         run = _load(task, run_id)
         directory = _directory(task, run_id)
+        expect(not run.get('intent_sha256') and not run.get('captures') and
+               not (run.get('renderer') == 'hybrid' and run.get('review')),
+               '请在登记设计意图前处理原稿尺寸，正式修订需开新版')
         raw = directory / 'raw.png'
         source = (task / receipt['source']).resolve()
         output = (task / receipt['output']).resolve()
@@ -604,6 +624,8 @@ def _review_result(run, report):
     issues = _lines(report.get('issues'), 'issues')
     required_size = run['design'].get('required_size')
     passed = checks and changes and protected and not issues and (not required_size or required_size == run['size'])
+    if run.get('renderer') == 'hybrid':
+        passed = figma.assess(run, report) and passed
     expect(passed or bool(issues), 'Record concrete problems before requesting a new revision')
     return passed
 

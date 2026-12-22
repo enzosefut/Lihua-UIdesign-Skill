@@ -63,6 +63,15 @@ def exclusions(task, records):
         for version in [run, *run.get("processing_history", [])]:
             if version.get("image"):
                 out.append({"path": version["image"], "sha256": version.get("sha256")})
+        if run.get("intent_sha256"):
+            intent = read_json(journal.parent / "design-intent.json")
+            for key in _keys(intent["assets"]):
+                consumers[key].add(run_id)
+        for capture in run.get("captures", []):
+            out.append({"path": journal.parent / capture["directory"] / "figma.png",
+                        "sha256": capture["image_sha256"]})
+        if run.get("art"):
+            out.append({"path": run["art"]["image"], "sha256": run["art"]["sha256"]})
         outputs[run_id] = _keys(out)
         for key in _keys(run.get("inputs", [])) | outputs[run_id]:
             consumers[key].add(run_id)

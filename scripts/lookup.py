@@ -8,6 +8,7 @@ import struct
 from datetime import datetime, timezone
 from pathlib import Path
 
+import figma_lookup
 from shared import digest, expect, lock, read_json, safe_id, write_json
 
 
@@ -239,6 +240,12 @@ def _load(directory, run, category, *, require_selected=True):
     result = record["result"]
     expect(result["category"] == category, f"查询来源类型不匹配：{path}")
 
+    library_key = figma_lookup.library_key(run["task"]) if category == "design-system" else None
+    if library_key:
+        figma_lookup.validate(directory, run, library_key, record)
+        return record
+    expect(result.get("provider") != figma_lookup.PROVIDER, "此任务未启用实时 Figma 组件查询")
+
     # Rebuild from the current indexed sources so the receipt never stands in for them.
     current = _search(category, Path(result["root"]), result["query"])
     expect(result == current, f"索引、候选或来源路径已变化，请重新查询：{path}")
@@ -283,6 +290,10 @@ def _parse(argv):
             scope.add_argument("--all", action="store_true", help="查询全库瘦索引")
             search.add_argument("--secondary", action="append", default=[], help="按次模块筛选")
             search.add_argument("--ui", action="append", default=[], help="按界面形态筛选")
+    figma = actions.add_parser("figma-design-system", help="登记本轮实际 Figma 查询和所选组件原图")
+    figma.add_argument("task", type=Path)
+    figma.add_argument("run_id")
+    figma.add_argument("--receipt", type=Path, required=True, help="实际 MCP 回执与选图记录")
     select = actions.add_parser("select", help="从同轮已查询的候选中选图")
     select.add_argument("task", type=Path)
     select.add_argument("run_id")
@@ -294,24 +305,34 @@ def _parse(argv):
 def main(argv=None):
     parser, args = _parse(argv)
     task = args.task.expanduser().resolve()
+    if task.name == "workflow.json":
+        task = task.parent
     try:
         expect(task.is_dir(), f"任务目录不存在：{task}")
         with lock(task):
             directory, run = _run(task, args.run_id, prepared=True)
-            if args.action == "select":
-                category = args.category
-                previous = _load(directory, run, category, require_selected=False)
-                result = previous["result"]
-                queried_at = previous["queried_at"]
+            library_key = figma_lookup.library_key(task)
+            if args.action == "figma-design-system":
+                expect(library_key, "仅混合任务使用实时 Figma 组件查询")
+                record = figma_lookup.register(directory, run, library_key, read_json(args.receipt))
+                record["receipt_sha256"] = _integrity(record)
+                category = "design-system"
             else:
-                category = args.action
-                query = {"terms": _words(args.term), "limit": args.limit}
-                if category == "gallery":
-                    query.update(modules=_words(args.module), all=args.all,
-                                 secondary=_words(args.secondary), ui=_words(args.ui))
-                result = _search(category, args.root.expanduser().resolve(), query)
-                queried_at = datetime.now(timezone.utc).isoformat()
-            record = _receipt(run, result, args.choose, queried_at)
+                category = args.category if args.action == "select" else args.action
+                expect(category != "design-system" or not library_key,
+                       "混合任务请使用 figma-design-system，按本轮登记 Figma 查询和实图")
+                if args.action == "select":
+                    previous = _load(directory, run, category, require_selected=False)
+                    result = previous["result"]
+                    queried_at = previous["queried_at"]
+                else:
+                    query = {"terms": _words(args.term), "limit": args.limit}
+                    if category == "gallery":
+                        query.update(modules=_words(args.module), all=args.all,
+                                     secondary=_words(args.secondary), ui=_words(args.ui))
+                    result = _search(category, args.root.expanduser().resolve(), query)
+                    queried_at = datetime.now(timezone.utc).isoformat()
+                record = _receipt(run, result, args.choose, queried_at)
             path = directory / RECEIPTS[category]
             write_json(path, record)
         print(json.dumps({"receipt": str(path), **record}, ensure_ascii=False, indent=2))
