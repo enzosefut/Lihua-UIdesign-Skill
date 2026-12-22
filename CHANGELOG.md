@@ -2,6 +2,15 @@
 
 ## 未发布
 
+## 1.1.0 · 2026-12-22
+
+- 按 [V1.1 改造方案](V1.1-技能改造方案.md) 在原安装目录升级。保留十项动作、五阶段、原型隔离、两次真实查询、真实用户决定、返修分工和旧任务接续。新需求使用 `init --hybrid`。更新 `SKILL.md`、`agents/openai.yaml`、`references/steps/`、制作、审核、路由及交付说明。
+- 每轮从指定源库取用变体与原图，保留 ImageGen 整屏视觉设计，按真实组件在 Figma 独立画板制作并回读。对照原稿亮点和最终导出稿，拦截错误实例及大号按钮高度偏差，保留宽度适配。按同版画板延展状态并在终审复核。新增 `scripts/figma_*.py`、`scripts/figma_*.js`、`references/figma-*.md`，更新 `scripts/{lookup,image_actions,workflow,prototype_sources,stage_checks,delivery}.py`。
+- 通过 `scripts/{approval_source,feedback,workflow}.py` 与 `references/feedback.md` 在每次需求目录记录人类反馈、来源、处理和核验。授权单独核实。原始反馈不进入交付包。
+- 原有 70 项回归和仓库外 35 项新增检查通过。官方源库只读核实了组件查询和嵌套节点快照。通过技能格式、链接检查与起稿脚本本地模拟。未执行真实 ImageGen 生图、跨文件 Figma 写入及整套视觉验收。
+
+### 本批已完成的调用名调整
+
 2026-12-11 · 将技能目录和调用名从 `lihua-ui-design-precision-v7-image` 改为 `lihua-ui-design-precision-image`，使名称独立于内部迭代编号。调用时使用新名字，已有任务继续使用原任务目录。涉及 `SKILL.md`、`agents/openai.yaml` 和 `references/{routing,workflow}.md`。已验证新名字能接续更名前创建的任务，70 项自动测试通过。
 
 ## 1.0.0 · 2026-12-11

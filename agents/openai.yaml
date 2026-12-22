@@ -1,4 +1,4 @@
 interface:
-  display_name: "梨花 UI 设计技能（v1.0.0）"
-  short_description: "根据梨花 App 需求文档，仅用 ImageGen 按规范制作全套界面，按需探索指定页面"
-  default_prompt: "使用 $lihua-ui-design-precision-image，根据我提供的梨花 App 需求文档，按梨花设计规范制作全部页面和状态。全套完成后，如果我指定页面，再为这些页面探索其他方案。所有出图和修图都只用 imagegen 技能。"
+  display_name: "梨花 UI 设计技能（v1.1.0）"
+  short_description: "用 ImageGen 设计梨花 App 页面，在 Figma 制作可编辑稿并逐屏核验"
+  default_prompt: "使用 $lihua-ui-design-precision-image，根据需求制作全部页面和状态，用 ImageGen 设计、Figma MCP 落地并审核，反馈保存在本次需求目录，全量主审后按我点名的页面探索方案。"
