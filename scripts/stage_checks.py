@@ -36,6 +36,13 @@ def _image_evidence(task, state, stage, pages, screen):
         if item["kind"] != kind or item["page"] not in page_ids or (screen and screen != item["screen"]):
             continue
         if item["status"] == "accepted":
+            recorded = workflow._run(state, item["id"])
+            if recorded.get("figma_stale") or item["id"] in state.get("prototype_excluded_runs", ()):
+                continue
+            if kind == "state":
+                page = workflow._page(state, item["page"])
+                if item["context"]["base_run"] != state["current"].get(page["base"]):
+                    continue  # A replaced base must not block preparation of its new states.
             if kind != "candidate" and state["current"].get(item["screen"]) != item["id"]:
                 continue
             if kind == "candidate":

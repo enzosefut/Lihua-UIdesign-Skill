@@ -4,6 +4,8 @@
 
 ## 开始调用
 
+V1.1 正式轮次在 `start` 前[绑定已授权的目标](figma-production.md#核对目标)，在 `finish` 后按[制作与回读](figma-production.md)完成同轮 Figma 画板，再签审。仅选前示意和旧任务直接审 ImageGen 成图。计划可以另填 `logical_size` 指定 Figma 逻辑尺寸，默认 `[375,812]`。多次使用同一变体时填 `expected_instances`，例如 `[{"key":"实际变体key","count":3}]`，按本轮真实计划核实数量。
+
 用页号和屏号开启实际制作的轮次。需要用户许可的状态或方案探索，先登记对应决定。示例中 `TASK` 是包含 `workflow.json` 的绝对目录，`SCRIPTS` 是本技能 `scripts/` 目录的绝对路径。
 
 ```sh
@@ -90,6 +92,8 @@ python3 "$SCRIPTS/image_actions.py" process "$TASK" "$RUN" "$TASK/processing.jso
 路径可相对任务目录或用绝对路径。脚本保留原图哈希与尺寸以及处理后的选图。主代理用处理后的实际 PNG 和哈希审图，确认比例、内容完整性与目标尺寸。后续状态使用本页当前已审基准图。
 
 ## 整页审核
+
+下例为共同字段。混合正式稿必须另加[原稿与画板审核字段](figma-production.md#同一次主审)。`image_sha256` 指本轮最终 Figma 导出稿。已启用混合制作时，`process` 只在登记设计意图前用于获准的原稿尺寸处理。
 
 主代理按[通用 UI 设计 · 整页评审](general-ui-design/after-generation.md)打开本轮实际选图并实看。编辑状态时同尺度打开第一张编辑基准。修订时一并打开待修旧图。检查整页之后，逐字对清单文案，逐项对本轮变化和保护项。审核结论保存本轮选图哈希和实际调用定位。下例的 `changes`、`protected` 键与 `start` 时对应的逐项文字一致。
 

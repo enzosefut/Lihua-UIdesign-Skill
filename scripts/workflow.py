@@ -170,7 +170,7 @@ def _prototype_policy(task, manifest, screens, prd, existing=()):
     return records, affected
 
 
-def initialize(task, family, manifest, chat_id=None):
+def initialize(task, family, manifest, chat_id=None, *, first_quote=None, first_item=None):
     """Initialize from the PRD checklist. Caller holds the task lock."""
     task = _task(task)
     load_route_manifest()
@@ -199,6 +199,11 @@ def initialize(task, family, manifest, chat_id=None):
         "invalidated": {},
         "amendments": [],
     }
+    if first_quote is not None:
+        first = locate_user_event(binding, first_quote, item_id=first_item)
+        workflow.update(feedback_started_at=first["timestamp"], first_message=first)
+    else:
+        expect(not first_item, "需要起始消息原话以核实消息 ID")
     # Historical clients send the original checklist without a figma section.
     # The V1.1 skill always uses init --hybrid, even before a destination exists.
     if "figma" in manifest:
@@ -1091,6 +1096,8 @@ def main(argv=None):
     complete.add_argument("--reference", required=True)
     complete.add_argument("--run", action="append")
     complete.add_argument("--version")
+    init.add_argument("--first-quote-file", type=Path, help="核实本需求起始消息的完整原话，覆盖开单前主动反馈")
+    init.add_argument("--first-item-id", help="有重复原话时指定起始用户事件")
     init.add_argument("--hybrid", action="store_true", help="V1.1 正式制作，使用 ImageGen 与 Figma MCP")
     init.add_argument("--family", required=True)
     init.add_argument("--manifest", type=Path, required=True, help="JSON checklist from the PRD")
@@ -1148,7 +1155,9 @@ def main(argv=None):
                 if args.hybrid:
                     expect(isinstance(manifest, dict), "Manifest must be a JSON object")
                     manifest.setdefault("figma", {})
-                state = initialize(task, args.family, manifest, args.chat_id)
+                first_quote = args.first_quote_file.read_text(encoding="utf-8") if args.first_quote_file else None
+                state = initialize(task, args.family, manifest, args.chat_id,
+                                   first_quote=first_quote, first_item=args.first_item_id)
                 result = {key: state[key] for key in ("type", "family", "pages", "approval_binding", "active_chat")}
                 result.update(renderer=state.get("renderer", "imagegen"), figma=state.get("figma"))
             else:

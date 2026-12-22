@@ -255,7 +255,10 @@ def current_delivery(task):
             folder, certificate = verify_current(task, manifest.parent.name)
             stage = "built"
             if (folder / "final-review.json").is_file():
-                check_final_review(folder, certificate)
+                try:
+                    check_final_review(folder, certificate)
+                except (ValueError, KeyError, TypeError, OSError):
+                    return {"version": certificate["version"], "stage": "built", "directory": str(folder)}
                 stage = "verified"
                 receipt = folder / "submitted.json"
                 if receipt.is_file():

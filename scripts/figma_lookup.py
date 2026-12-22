@@ -7,7 +7,6 @@ import math
 import os
 from pathlib import Path
 import re
-import struct
 from tempfile import NamedTemporaryFile
 
 from shared import expect, read_json
@@ -146,12 +145,9 @@ def _queries(directory, run, key, lookups):
 
 
 def _png(data):
-    expect(len(data) >= 45 and data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
-           and data.endswith(b"\x00\x00\x00\x00IEND\xaeB`\x82"),
-           "需要完整的 Figma 原始 PNG 导出")
-    width, height = struct.unpack(">II", data[16:24])
-    expect(width > 0 and height > 0, "Figma 导出图尺寸无效")
-    return [width, height]
+    # Import here because image_actions also imports the lookup entry point.
+    from image_actions import _png as validate_png
+    return validate_png(data)
 
 
 def _select(directory, key, candidates, selections, locators, *, archive):

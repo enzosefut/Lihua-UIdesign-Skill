@@ -365,6 +365,8 @@ def start(task, run_id, plan):
         run.update(status='started', started_at=datetime.now(timezone.utc).isoformat(),
                    context=context, design=design, inputs=inputs,
                    lookup=evidence, lookup_receipts=receipt_hashes, imagegen_args=arguments)
+        if run.get("renderer") == "hybrid":
+            run["plan_sha256"] = figma.plan_hash(run)
         return _save(task, run)
 
 
@@ -418,10 +420,15 @@ def _verified_image(run):
 
 
 def _verify_input_files(task, run):
+    if figma.hybrid(task, run):
+        expect(run.get("plan_sha256") == figma.plan_hash(run) and set(run["lookup_receipts"]) == set(LOOKUPS),
+               "本轮设计计划、输入顺序或制作目标已变化")
     for key, checksum in run['lookup_receipts'].items():
         receipt = _directory(task, run['id']) / LOOKUPS[key]
         expect(receipt.is_file() and not receipt.is_symlink() and digest(receipt) == checksum,
                f'The run’s recorded query was changed: {receipt.name}')
+        if run.get('renderer') == 'hybrid':
+            expect(read_json(receipt)['selected'] == run['lookup'][key], '本轮选件与查询记录不符')
     for item in _input_files(run['inputs']):
         file = Path(item['path'])
         expect(file.is_file() and digest(file) == item['sha256'], f'Input changed: {file}')
@@ -710,6 +717,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, KeyError, TypeError) as error:
         print(f'BLOCKED: {error}', file=sys.stderr)
         sys.exit(1)

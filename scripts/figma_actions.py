@@ -24,10 +24,16 @@ def fingerprint(value):
                              separators=(',', ':'), allow_nan=False).encode()).hexdigest()
 
 
+def plan_hash(run):
+    keys = ('id', 'kind', 'page', 'screen', 'actor', 'revise', 'target', 'context',
+            'design', 'inputs', 'lookup_receipts', 'imagegen_args', 'started_at')
+    return fingerprint({k: run[k] for k in keys})
+
+
 def target(config, *, optional=False):
     expect(isinstance(config, dict), 'figma 需要是对象')
     source = config.get('library_file_key', LIBRARY)
-    expect(isinstance(source, str) and re.fullmatch(r'[A-Za-z0-9_-]+', source), '缺少真实组件库文件标识')
+    expect(isinstance(source, str) and re.fullmatch(r'[A-Za-z0-9]+', source), '缺少真实组件库文件标识')
     result = {'library_file_key': source}
     if optional and not ('file_key' in config or 'page_id' in config):
         return result
@@ -90,6 +96,9 @@ def intent(task, run_id, plan):
         run = _active(task, run_id)
         required(plan, 'image_sha256', 'highlights', 'relationships', 'adjustments')
         expect(plan['image_sha256'] == run.get('art', run)['sha256'], '设计意图须对应本轮实看的原稿')
+        expected = run['design'].get('expected_instances')
+        if expected is not None:
+            expect(isinstance(expected, list), '请按当轮实例计划列出需要核对的变体')
         assets = plan.get('assets')
         expect(isinstance(assets, list), '请登记独立素材，无素材填空列表')
         for item in assets:
@@ -101,6 +110,36 @@ def intent(task, run_id, plan):
         check_inputs(task, assets)
         run['intent_sha256'] = _once(_folder(task, run) / 'design-intent.json', plan)
         return images._save(task, run)
+
+
+def frame_script(task, run_id):
+    """Prepare one native Frame or one clone. Execution stays with the authorized MCP agent."""
+    run = _active(task, run_id)
+    expect(run.get('intent_sha256') and not run.get('captures'), '先冻结设计意图；已有画板请在原版本继续')
+    parent = run['context'].get('base_frame') if run['kind'] == 'state' else None
+    if run['kind'] == 'state':
+        expect(parent, '状态须有来源画板')
+        require_parent_check(task, run)
+    plan = {**run['target'], 'run_id': run_id, 'copied_from': parent,
+            'name': ' / '.join((run['page'], run['screen'], run_id)),
+            'logical_size': run['design'].get('logical_size', [375, 812])}
+    template = Path(__file__).with_name('figma_frame.js').read_text(encoding='utf-8')
+    return template.replace('const plan = null', 'const plan = ' + json.dumps(plan, ensure_ascii=False), 1)
+
+
+def require_parent_check(task, run):
+    from approval_source import parse_timestamp
+    parent = run['context']['base_frame']
+    state = read_json(task / 'workflow.json')
+    latest = next((r for r in reversed(state.get('frame_checks', []))
+                   if r['run_id'] == parent['run_id']), None)
+    expect(latest and latest['matches'] and latest['structure_sha256'] == parent['structure_sha256'] and
+           latest['image_sha256'] == parent['image_sha256'] and
+           parse_timestamp(latest['checked_at']) >= parse_timestamp(run['opened_at']),
+           '本轮复制前须重新回读已审基准，确认同版画板和 PNG')
+    _check_file(task / 'runs' / parent['run_id'] / 'rechecks' / (latest['id'] + '.json'),
+                latest['record_sha256'])
+    return latest['id']
 
 
 def _verify_intent(task, run):
@@ -131,6 +170,14 @@ def _other_calls(task, run, identity):
     import image_actions as images
     refs = {_ref(run['call']['call_reference'])}
     for older in images._history(task):
+        if older.get('call'):
+            refs.add(_ref(older['call']['call_reference']))
+        ds = _folder(task, older) / 'ds.json'
+        if ds.is_file():
+            lookup = read_json(ds)
+            reads = lookup['result'].get('mcp_reads', [])
+            refs.update(_references(reads))
+            refs.update(_ref(item['export']['call_reference']) for item in lookup['selected'] if 'export' in item)
         for capture in older.get('captures', []):
             if older['id'] != run['id']:
                 expect((identity['file_key'], identity['frame_id']) !=
@@ -146,8 +193,15 @@ def _check_calls(run, receipt, nodes, identity):
     calls = receipt.get('calls')
     expect(isinstance(calls, list) and len(calls) >= 3, '需要制作、回读和导出的真实调用')
     known = {n['id'] for n in nodes['nodes']} | {identity['frame_id']}
+    retired = {}
+    for item in receipt.get('removed_nodes', []):
+        required(item, 'id', 'frame_id', 'reason')
+        expect(item['frame_id'] == identity['frame_id'] and item['id'] not in known,
+               '只可登记本版内已移除的临时节点')
+        retired[item['id']] = (_ref(item['created_by']), _ref(item['removed_by']))
     writes = []
-    for call in calls:
+    provenance = {}
+    for i, call in enumerate(calls):
         required(call, 'tool', 'operation', 'file_key')
         expect(call['file_key'] == identity['file_key'], '制作操作不属于目标文件')
         op = call['operation']
@@ -157,11 +211,16 @@ def _check_calls(run, receipt, nodes, identity):
         if op == 'write':
             required(call, 'summary')
             changed = call.get('node_ids')
-            expect(isinstance(changed, list) and changed and set(changed) <= known,
+            expect(isinstance(changed, list) and changed and set(changed) <= known | set(retired),
                    '写入须限本轮画板及实际节点，并记录节点 ID')
             writes.extend(changed)
+            for nid in changed:
+                provenance[nid, _ref(call['call_reference'])] = i
         else:
             expect(call.get('frame_id') == identity['frame_id'], '读取或导出画板不匹配')
+    for node, (created, removed) in retired.items():
+        expect(0 <= provenance.get((node, created), -1) < provenance.get((node, removed), -1),
+               '移除节点须提供同轮创建和删除的两次真实写入')
     expect(writes and [c['operation'] for c in calls[-2:]] == ['read', 'export'],
            '最后一次写入后必须重新回读并导出')
     if not run.get('captures'):
@@ -207,12 +266,21 @@ def capture(task, run_id, receipt):
             expect(_identity(run, records[-1]) == identity, '同轮纠偏必须使用同一工作画板')
             if records[-1]['receipt_sha256'] == fingerprint(receipt):
                 return records[-1]
+        if run['kind'] == 'state' and not records:
+            run['parent_recheck'] = require_parent_check(task, run)
         snapshot = receipt['snapshot']
         structure = _snapshot(snapshot, identity)
         refs = _check_calls(run, receipt, snapshot, identity)
-        expect(not _other_calls(task, run, identity).intersection(refs), 'MCP 调用已用于其他记录')
+        used = _other_calls(task, run, identity)
+        for event in read_json(task / 'workflow.json').get('frame_checks', []):
+            used.update(_references(event['calls']))
+        expect(not used.intersection(refs), 'MCP 调用已用于其他记录')
         output = receipt['output']
-        expect(task / 'runs' not in Path(output['path']).resolve().parents, '导出到独立临时文件')
+        source = Path(output['path']).resolve()
+        protected = {Path(run['call']['output']['path']).resolve()}
+        protected.update(Path(item['path']).resolve() for item in run['inputs'])
+        expect(task / 'runs' not in source.parents and source not in protected, '画板须独立导出，不能覆盖原稿或输入')
+        expect(output['sha256'] != run.get('art', run)['sha256'], '禁止拿同一份 ImageGen 原稿冒充可编辑画板导出')
         name = 'figma-%03d' % (len(records) + 1)
         directory = root / name
         expect(not directory.is_symlink(), '版本目录不能重定向')
@@ -274,6 +342,11 @@ def verify(task, run):
                '画板回执、检查结果或导出图已变动')
     expect(run['image'] == str(directory / 'figma.png') and run['sha256'] == record['image_sha256'] and
            run['size'] == calls['output']['size'], '正式图必须是当前画板的同版导出')
+    if run['kind'] == 'state':
+        parent = run['context']['base_frame']
+        path = task / 'runs' / parent['run_id'] / 'rechecks' / (safe_id(run['parent_recheck']) + '.json')
+        expect(not path.is_symlink() and path.is_file() and fingerprint(read_json(path)) == run['parent_recheck'],
+               '状态引用的基准回读证据缺失或已变化')
     if run.get('review'):
         expect(run['review']['figma_receipt_sha256'] == record['receipt_sha256'], '画板与签审版本不一致')
 
@@ -314,7 +387,8 @@ def check_signed(entry):
            record.get('status') in ('accepted', 'finished') and record['id'] == entry['run_id'] and
            all(record['captures'][-1].get(k) == value for k, value in entry['figma'].items()),
            '本地画板记录与已审核版本不一致')
-    verify(folder.parent.parent, record)
+    from image_actions import verify_run
+    verify_run(folder.parent.parent, record)
 
 
 def recheck(task, run_id, receipt):
@@ -334,9 +408,13 @@ def recheck(task, run_id, receipt):
         frame = row['figma']
         expect(actual == _identity(run, frame), '请回读原画板')
         calls = receipt.get('calls')
-        expect(isinstance(calls, list) and len(calls) >= 2, '请记录新回读与导出')
+        failure = receipt.get('failure')
+        if failure is not None:
+            expect(failure in ('not_found', 'wrong_page', 'empty', 'unreadable'), '未知的画板回读故障')
+            required(receipt, 'observation')
+        expect(isinstance(calls, list) and len(calls) >= (1 if failure else 2), '请记录新回读与导出')
         for i, call in enumerate(calls):
-            export = i == len(calls) - 1
+            export = not failure and i == len(calls) - 1
             expect(call.get('file_key') == actual['file_key'] and call.get('frame_id') == actual['frame_id']
                    and call.get('operation') == ('export' if export else 'read')
                    and (call.get('tool') in ('get_screenshot', 'download_assets') if export
@@ -344,12 +422,15 @@ def recheck(task, run_id, receipt):
         refs = _references(calls)
         expect(len(set(refs)) == len(refs) and not _other_calls(task, run, actual).intersection(refs),
                '复查需要新读取，不能沿用制作回执')
-        snapshot = receipt['snapshot']
-        structure = _snapshot(snapshot, actual)
-        output = receipt['output']
-        _png_data(output)
-        expect(task / 'runs' not in Path(output['path']).resolve().parents, '请使用新导出')
-        match = structure == frame['structure_sha256'] and output['sha256'] == frame['image_sha256']
+        if failure:
+            structure, image_hash, match = None, None, False
+        else:
+            structure = _snapshot(receipt['snapshot'], actual)
+            output = receipt['output']
+            _png_data(output)
+            expect(task / 'runs' not in Path(output['path']).resolve().parents, '请使用新导出')
+            image_hash = output['sha256']
+            match = structure == frame['structure_sha256'] and image_hash == frame['image_sha256']
         key = fingerprint(receipt)
         history = state.setdefault('frame_checks', [])
         if history and history[-1]['id'] == key:
@@ -359,7 +440,8 @@ def recheck(task, run_id, receipt):
         folder = _folder(task, run) / 'rechecks'
         expect(not folder.is_symlink(), '回读记录禁止重定向')
         entry = {'id': key, **actual, 'run_id': run_id, 'calls': calls, 'checked_at': workflow._now(),
-                 'matches': match, 'structure_sha256': structure, 'image_sha256': output['sha256'],
+                 'matches': match, 'structure_sha256': structure, 'image_sha256': image_hash,
+                 'failure': failure,
                  'record_sha256': _once(folder / (key + '.json'), receipt)}
         history.append(entry)
         row['figma_stale'] = not match
@@ -379,10 +461,22 @@ def verify_delivery(task, certificate, report):
            '终审需要每屏最新 Figma 回读 ID')
     for row in certificate['screens']:
         run_id = row['run_id']
-        actual = next((r for r in reversed(state.get('frame_checks', [])) if r['run_id'] == run_id), None)
-        expect(actual and actual['matches'] and checks[row['screen']] == actual['id'],
-               '缺少本版画板复核或复核已失效 ' + row['screen'])
-        _check_file(task / 'runs' / run_id / 'rechecks' / (actual['id'] + '.json'), actual['record_sha256'])
+        # Identical repeat reads preserve the sign-off. A later mismatch always invalidates it.
+        reviewed = state['runs'][run_id]['figma']
+        valid = {}
+        for actual in state.get('frame_checks', []):
+            if actual['run_id'] != run_id:
+                continue
+            if not actual['matches']:
+                valid.clear()
+            elif all(actual.get(k) == reviewed[k] for k in ('file_key', 'page_id', 'frame_id',
+                                                            'structure_sha256', 'image_sha256')):
+                valid[actual['id']] = actual
+        active = valid.get(checks[row['screen']])
+        expect(active, '缺少本版画板复核或复核已失效 ' + row['screen'])
+        path = task / 'runs' / run_id / 'rechecks' / (active['id'] + '.json')
+        _check_file(path, active['record_sha256'])
+        expect(fingerprint(read_json(path)) == active['id'], '画板终审回读记录不符')
 
 
 def bind(task, file_key, page_id):
@@ -405,6 +499,9 @@ def main(argv=None):
     dest.add_argument('task')
     dest.add_argument('file_key')
     dest.add_argument('page_id')
+    frame = sub.add_parser('frame', help='输出绑定本轮目标的起稿脚本，供官方 Figma MCP 执行')
+    frame.add_argument('task')
+    frame.add_argument('run')
     commands = {'intent': intent, 'capture': capture, 'recheck': recheck}
     for name in commands:
         cmd = sub.add_parser(name)
@@ -413,6 +510,8 @@ def main(argv=None):
         cmd.add_argument('receipt')
     args = cli.parse_args(argv)
     task = workflow._task(args.task)
+    if args.action == 'frame':
+        return frame_script(task, args.run)
     if args.action == 'bind':
         return bind(task, args.file_key, args.page_id)
     result = commands[args.action](task, args.run, read_json(args.receipt))
@@ -424,6 +523,9 @@ def main(argv=None):
 if __name__ == '__main__':
     try:
         result = main()
+        if isinstance(result, str):
+            print(result)
+            sys.exit(0)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if result.get('passed') is False or result.get('matches') is False:
             sys.exit(1)

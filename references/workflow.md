@@ -4,6 +4,8 @@
 
 ## 启动与恢复
 
+检查 `renderer`。混合任务在 `finish` 后依次显示 `needs_intent`、`needs_figma`、`needs_review`。结构检查失败时显示 `needs_correction`。按[同轮制作](figma-production.md)处理，主审前尚未放行。任务状态中的 `feedback` 只提供任务内汇总。收到意见、恢复或收尾时按[人类反馈](feedback.md)核对原话及处理。勿用历史反馈代替当前许可。
+
 从技能目录执行下列命令。TASK 是实际任务的目录或 `workflow.json` 路径。初始化后、恢复时、用户回复后及本轮动作完成后，用 `status` 刷新状态并核对。只读查看下一步时用 `next`。
 
 ```sh
@@ -35,6 +37,8 @@ python3 scripts/workflow.py complete "$TASK" deliver --version '<已实际交付
 ```
 
 ### 恢复与旧版切换
+
+旧 v1.0 和原 v7 记录没有 `renderer`，继续使用原始 ImageGen 轮次、本地双查询与 PNG 签审。旧客户端无 `figma` 区段、未传 `--hybrid` 的清单沿用旧协议。新需求必须按 [V1.1 初始化](routing.md#初始化) 核对 `renderer=hybrid`。不得手改旧任务日志、授权或凭证冒充 Figma 版本。要用旧稿重做则新建任务，记录原图和适用范围。混合任务在回读不一致时先核实实际节点；历史回执不能证明画板当前未变化。
 
 接续本技能创建的任务时，先读取当前状态及已保存的证据，从最早失效的一步继续。若工具已经回图且可核实实际调用，按[中断恢复](image-actions.md#中断与恢复)续登同一轮。证据改变时定位受影响的本页和状态，保留旧图和调用记录，已确认且未变的范围继续使用。换基准重新检查同页状态，按新版继续，不把已确认旧图的结论套在新版上。图源有问题时按[误用原型后的恢复](imagegen-inputs.md#误用原型后的恢复)处理。
 
