@@ -1,13 +1,15 @@
-"""Validate one run's recorded Figma component reads and original image exports."""
+"""Bind this run’s live Figma component metadata to original local or previously exported PNGs."""
 
 from datetime import datetime, timezone
 from hashlib import sha256
+import importlib.util
 import json
 import math
 import os
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
+from zlib import crc32
 
 from shared import expect, read_json
 
@@ -87,12 +89,36 @@ def _component(item):
     return component
 
 
+def _read_component_part(result, pending):
+    """Merge consecutive MCP responses without accepting truncated or mixed snapshots."""
+    part, nodes = result["component_part"], result["node_ids"]
+    expect(isinstance(part, dict) and len(nodes) == 1 and result.get("unresolved") == []
+           and "components" not in result, "组件分批回读每次只允许一个真实节点")
+    count, index = part.get("count"), part.get("index")
+    expect(type(count) is int and type(index) is int and count > 1 and len(pending) == index < count
+           and part["next_part"] == (index + 1 if index + 1 < count else None)
+           and type(part.get("crc32")) is int and isinstance(part.get("data"), str) and part["data"],
+           "组件分批回读不完整或顺序不符")
+    if pending:
+        first = pending[0]
+        expect(nodes == first["node_ids"] and count == first["component_part"]["count"]
+               and part["crc32"] == first["component_part"]["crc32"],
+               "分批期间组件已变化，请重新读取")
+    pending.append(result)
+    if index + 1 < count:
+        return None
+    payload = "".join(item["component_part"]["data"] for item in pending)
+    expect(crc32(payload.encode("utf-8")) == part["crc32"], "组件分批数据有缺失或变化")
+    pending.clear()
+    return [json.loads(payload)]
+
+
 def _queries(directory, run, key, lookups):
     expect(isinstance(lookups, list) and lookups, "需要本轮 Figma 实际查询结果")
     opened_at = read_json(directory / "run.json").get("opened_at")
     started_at = read_json(directory / "run.json").get("started_at")
     candidates, requested, missing, locators = {}, [], [], set()
-    times, sources = [], {}
+    times, sources, pending = [], {}, []
     for call in lookups:
         expect(isinstance(call, dict) and call.get("file_key") == key,
                "Figma 实际读取必须使用当前任务指定的组件源库")
@@ -113,7 +139,15 @@ def _queries(directory, run, key, lookups):
         expect(isinstance(node_ids, list) and node_ids, "记录本次实际查询的节点 ID")
         expected = {_node_id(value) for value in node_ids}
         expect(len(expected) == len(node_ids), "Figma 查询的节点 ID 有重复")
-        rows, unresolved = result.get("components"), result.get("unresolved")
+        sources[_source(node_ids[0], key) + f"&lookup={len(times)}"] = _stamp(result)
+        if "component_part" in result:
+            rows = _read_component_part(result, pending)
+            if rows is None:
+                continue
+        else:
+            expect(not pending, "请先完整回读当前组件的所有分批")
+            rows = result.get("components")
+        unresolved = result.get("unresolved")
         expect(isinstance(rows, list) and isinstance(unresolved, list),
                "请保留完整 MCP 返回的组件和未找到节点")
         absent = {_node_id(value) for value in unresolved}
@@ -132,7 +166,7 @@ def _queries(directory, run, key, lookups):
                "Figma 返回节点和本次实际查询的范围不一致")
         requested.extend(node_ids)
         missing.extend(unresolved)
-        sources[_source(node_ids[0], key) + f"&lookup={len(times)}"] = _stamp(result)
+    expect(not pending, "组件分批回读未完成")
     expect(candidates, "Figma 没有返回可用的梨花组件；请核对源库和节点")
     result = {
         "category": "design-system", "provider": PROVIDER,
@@ -150,9 +184,42 @@ def _png(data):
     return validate_png(data)
 
 
-def _select(directory, key, candidates, selections, locators, *, archive):
-    expect(isinstance(selections, list) and selections, "在本轮选用并实看至少一个组件导出图")
+def _local_catalog(root):
+    # Only the installed sibling supplies code. A user-specified --root supplies data alone.
+    here = Path(__file__).resolve().parents[2] / "lihua-design-system"
+    home = Path.home() / ".codex/skills/lihua-design-system"
+    module = next((base / "scripts/lihua_catalog.py" for base in (here, home)
+                   if (base / "scripts/lihua_catalog.py").is_file()), None)
+    expect(module, "缺少配套的梨花设计系统查询脚本")
+    spec = importlib.util.spec_from_file_location("lihua_catalog", module)
+    library = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(library)
+    return library.Catalog(root if root is not None else module.parents[1])
+
+
+def _check_local(ref, live, key):
+    expect(isinstance(ref, dict) and ref.get("source") == "local_snapshot"
+           and ref.get("file_key") == key and ref.get("node_id") == live["id"]
+           and ref.get("component_key") == live["key"] and ref.get("family_id") == live["family_id"]
+           and ref.get("family") == live["family"] and ref.get("variant") == live["variant"]
+           and ref.get("properties") == live["properties"]
+           and (not live.get("family_key") or ref.get("family_key") == live["family_key"]),
+           "本地快照与本轮实际组件不符")
+    dims = ref.get("logical_size")
+    expect(isinstance(dims, list) and len(dims) == 2 and
+           all(math.isclose(a, b, rel_tol=0, abs_tol=0.001) for a, b in zip(dims, live["logical_size"])),
+           "本地快照逻辑宽高与源库不符")
+    for name in ("catalog_sha256", "tree_sha256", "sha256"):
+        expect(re.fullmatch(r"[a-f0-9]{64}", ref.get(name, "")), "缺少本地组件源文件摘要")
+    expect(_text(ref.get("snapshot_date"), "快照日期") and
+           Path(ref["path"]).is_absolute() and Path(ref["path"]).name == live["id"].replace(":", "-") + ".png",
+           "缺少组件实际来源路径")
+
+
+def _select(directory, key, candidates, selections, locators, *, archive, root=None):
+    expect(isinstance(selections, list) and selections, "在本轮选用并实看至少一张组件切图")
     selected, files = [], []
+    catalog = None
     seen = set()
     for choice in selections:
         expect(isinstance(choice, dict), "需要本轮选图记录")
@@ -162,26 +229,47 @@ def _select(directory, key, candidates, selections, locators, *, archive):
         reason = _text(choice.get("reason"), "本轮组件用途").strip()
         use = choice.get("use", "instance")
         expect(use in ("instance", "reference"), "组件用途类型只能是 instance 或 reference")
-        export = choice.get("export")
-        expect(isinstance(export, dict) and export.get("file_key") == key
-               and export.get("node_id") == node_id,
-               "Figma 导出必须对应同一已选中的源库与组件节点")
-        locator = _call(export.get("call_reference"))
-        expect(locator not in locators, "本轮 Figma 查询或导出调用定位重复")
-        locators.add(locator)
-        stamp = export.get("sha256")
-        expect(isinstance(stamp, str) and re.fullmatch(r"[a-f0-9]{64}", stamp), "需要原始导出 PNG 的 SHA-256")
+        local = "export" not in choice
+        if local:
+            if archive:
+                expect("local_reference" not in choice, "本地切图来源只可由索引解析，请只填写选择和用途")
+                if catalog is None:
+                    catalog = _local_catalog(root)
+                expect(catalog.key == key, "本地切图库与任务指定的 Figma 源库不一致")
+                reference, data = catalog.match(candidates[node_id])
+            else:
+                # Replays must not depend on the currently installed snapshot.
+                reference = choice.get("local_reference")
+            _check_local(reference, candidates[node_id], key)
+            provenance = {"local_reference": reference}
+        else:
+            # Existing V1.1 receipts and explicit one-off exports retain all original checks.
+            reference = choice["export"]
+            expect("local_reference" not in choice and isinstance(reference, dict)
+                   and reference.get("file_key") == key and reference.get("node_id") == node_id,
+                   "Figma 导出必须对应同一已选中的源库与组件节点")
+            locator = _call(reference.get("call_reference"))
+            expect(locator not in locators, "本轮 Figma 查询或导出调用定位重复")
+            locators.add(locator)
+            provenance = {"export": reference}
+        stamp = reference.get("sha256")
+        expect(isinstance(stamp, str) and re.fullmatch(r"[a-f0-9]{64}", stamp), "需要原始 PNG 的 SHA-256")
         path = directory / "component-references" / (node_id.replace(":", "-") + "-" + stamp + ".png")
         expect(path == path.resolve(), "本轮组件图归档路径不能通过符号链接重定向")
-        source = Path(_text(export.get("path"), "原始导出 PNG 的绝对路径")) if archive else path
-        expect(source.is_absolute() and source.is_file() and source.suffix.lower() == ".png",
-               "找不到实际 Figma 导出的 PNG")
-        data = source.read_bytes()
-        expect(sha256(data).hexdigest() == stamp, "Figma 导出图 SHA-256 已变化")
+        if not archive or not local:
+            source = Path(_text(reference.get("path"), "组件 PNG 的绝对路径")) if archive else path
+            expect(source.is_absolute() and source.is_file() and source.suffix.lower() == ".png",
+                   "找不到本轮组件原图")
+            data = source.read_bytes()
+        expect(sha256(data).hexdigest() == stamp, "组件原图 SHA-256 已变化")
         size = _png(data)
+        if local:
+            expect(size == reference["png_size"] and size != [1, 1], "本地切图像素与索引不符或无可见内容")
+        elif archive:
+            expect(size != [1, 1], "不能使用透明占位导出作为组件参考")
         selected.append({
             **candidates[node_id], "path": str(path), "sha256": stamp,
-            "png_size": size, "reason": reason, "use": use, "export": export,
+            "png_size": size, "reason": reason, "use": use, **provenance,
         })
         files.append((path, data))
     return selected, files
@@ -196,7 +284,7 @@ def _previous_calls(task, directory, locators):
             result = record.get("result", {})
             if result.get("provider") != PROVIDER:
                 continue
-            evidence = [*result["mcp_reads"], *(row["export"] for row in record["selected"])]
+            evidence = [*result["mcp_reads"], *(row["export"] for row in record["selected"] if "export" in row)]
             used = {_call(event["call_reference"]) for event in evidence}
         except (KeyError, TypeError, ValueError):
             # A damaged historical receipt fails its own validation.
@@ -220,11 +308,11 @@ def _archive(path, data):
             pending.unlink(missing_ok=True)
 
 
-def register(directory, run, key, draft):
+def register(directory, run, key, draft, *, root=None):
     """Validate while prepared and freeze each used original image in this run."""
     expect(isinstance(draft, dict), "需要 Figma 查询和选图记录")
     result, candidates, moment, locators = _queries(directory, run, key, draft.get("lookups"))
-    selected, files = _select(directory, key, candidates, draft.get("selected"), locators, archive=True)
+    selected, files = _select(directory, key, candidates, draft.get("selected"), locators, archive=True, root=root)
     _previous_calls(Path(run["task"]), directory, locators)
     for path, data in files:
         _archive(path, data)

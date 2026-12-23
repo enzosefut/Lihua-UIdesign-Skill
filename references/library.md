@@ -3,7 +3,7 @@
 制作页面基准图和状态图时，逐屏选择符合业务和规范的参考。制作候选方案时，按本屏任务选择贴近的 App 页面和关键操作对应的组件实图，保留可辨认的 App 特征。
 
 - 默认图库根目录为 `/Users/zhangjinglin/Documents/梨花需求处理/APP UI图库`。
-- 默认组件库用[梨花设计系统](../../lihua-design-system/SKILL.md)定位及读取。[Figma 源库](https://www.figma.com/design/GnNgslwynLHcG55RRlDcmw/?node-id=0-1)
+- 默认组件库用[梨花设计系统](../../lihua-design-system/SKILL.md)定位及读取。[Figma 源库](https://www.figma.com/design/05gUNwjkjMts6RdEfBaWs8/?node-id=0-1)
 - 新页面逻辑设计基准为 375 × 812 pt。
 
 以上项目配置可由用户本次指定的路径、组件链接和尺寸覆盖。每次任务读取当前资源。组件和文字的具体查询见[组件规范](imagegen-inputs.md#组件规范)。

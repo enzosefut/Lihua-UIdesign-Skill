@@ -172,7 +172,9 @@ def impact(task, source):
                 for asset in read_json(file.parent / "design-intent.json")["assets"]:
                     refs.add(Path(asset["path"]).resolve())
                 frame = run["captures"][-1]
-                components = {c["key"] for c in run["lookup"]["design_system"]}
+                selected = run["lookup"]["design_system"]
+                refs.update(Path(c["local_reference"]["path"]).resolve() for c in selected if "local_reference" in c)
+                components = {c["key"] for c in selected}
                 nodes = read_json(file.parent / frame["directory"] / "figma-nodes.json")["nodes"]
                 components.update(n.get("main_key") for n in nodes if n.get("main_key"))
                 if str(source) in {frame["url"], *("component:" + k for k in components)}:

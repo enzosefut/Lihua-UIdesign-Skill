@@ -10,7 +10,7 @@ import sys
 from shared import digest, expect, lock, read_json, safe_id, write_json
 from prototype_sources import check_inputs
 
-LIBRARY = 'GnNgslwynLHcG55RRlDcmw'
+LIBRARY = '05gUNwjkjMts6RdEfBaWs8'
 REVIEWS = ('visual_match', 'editability', 'source_verified')
 
 

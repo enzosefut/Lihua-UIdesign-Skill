@@ -237,7 +237,10 @@ def _check_design_tokens(specifications, instance_text, warnings, checks):
         if not item:
             continue
         slots = item.get("text_slots", [])
-        if not isinstance(slots, list) or len(slots) != 1 or not isinstance(slots[0], dict):
+        if not isinstance(slots, list) or not all(isinstance(s, dict) for s in slots):
+            continue
+        slots = [s for s in slots if s.get("visible") is not False]
+        if len(slots) != 1:
             continue
         if len(text_nodes) != 1:
             warnings.append(f"{instance_id} 未定位到所选变体的唯一可见文字槽，需按实际画板查证")

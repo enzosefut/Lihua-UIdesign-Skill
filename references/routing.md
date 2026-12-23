@@ -6,7 +6,7 @@
 
 ## 初始化
 
-新任务使用 `init --hybrid`。初始化前已有主动意见时按[任务起点](feedback.md#需求起点)一并核实。顶层 `figma` 可先用空对象，已知目标时填 `{"file_key":"实际制作文件key","page_id":"实际页面ID"}`。指定其他组件库需同时填 `library_file_key`，默认沿用当前梨花 ver1 的文件。使用原始 ID，如 `0:1`。只读源库与制作文件分开。[绑定目标和制作](figma-production.md#核对目标)。
+新任务使用 `init --hybrid`。初始化前已有主动意见时按[任务起点](feedback.md#需求起点)一并核实。顶层 `figma` 可先用空对象，已知目标时填 `{"file_key":"实际制作文件key","page_id":"实际页面ID"}`。指定其他组件库需同时填 `library_file_key`，默认使用[梨花组件库](https://www.figma.com/design/05gUNwjkjMts6RdEfBaWs8/?node-id=0-1)，本地切图必须与指定源库匹配。使用原始 ID，如 `0:1`。只读源库与制作文件分开。[绑定目标和制作](figma-production.md#核对目标)。
 
 把清单存为任务目录下的 `prd-screens.json`。每个屏号都填写实际要上屏的逐字文案。没有文案时写 `"copy": []`。用可选的 `protected` 补充必须保留的关系。顶层 `prototype_images` 登记能取得的独立本地原型图片和已知衍生图的路径，用于生图输入排查。嵌在需求中且没有独立本地文件的原型照常用于理解需求。
 

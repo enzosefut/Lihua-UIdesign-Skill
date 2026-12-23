@@ -7,7 +7,7 @@ description: 根据梨花 App 需求用 ImageGen 设计整屏，再用官方 Fig
 
 # 梨花 UI 设计技能
 
-新任务按[清单](references/routing.md#初始化)使用 `init --hybrid`，确认 `renderer=hybrid`。在获准的 Figma 制作文件中逐屏建立独立版本。已审正式稿由可编辑画板和同版 PNG 共同确定，ImageGen 整屏原稿保留在制作历史。旧任务按[兼容说明](references/workflow.md#恢复与旧版切换)接续，禁止把缺少证据的新任务降为旧版。设计系统仍用当前技能指定的[梨花源库](https://www.figma.com/design/GnNgslwynLHcG55RRlDcmw/?node-id=0-1)，按用户实际指定的版本替换。
+新任务按[清单](references/routing.md#初始化)使用 `init --hybrid`，确认 `renderer=hybrid`。在获准的 Figma 制作文件中逐屏建立独立版本。已审正式稿由可编辑画板和同版 PNG 共同确定，ImageGen 整屏原稿保留在制作历史。旧任务按[兼容说明](references/workflow.md#恢复与旧版切换)接续，禁止把缺少证据的新任务降为旧版。设计系统使用指定的[梨花源库](https://www.figma.com/design/05gUNwjkjMts6RdEfBaWs8/?node-id=0-1)，按用户实际指定的版本替换。
 
 **收到人类反馈就记录。** 每次需求独立使用任务目录里的 [feedback.jsonl](references/feedback.md)。对正向评价、修改意见、偏好、纠正和流程意见，主代理收到时即按原话和消息来源运行 `feedback.py add`，分别关联所见页面、轮次和自己的判断。修改后用 `resolve` 追加前后稿和核验结果。恢复与交付前用 `pending` 补查漏记。样板决定与选案可自动补录。保留更正历史，沉默不算认可，反馈不产生许可。不建公共经验库，不随交付包分发，不在处理需求时自行修改技能。
 
@@ -44,7 +44,7 @@ python3 scripts/workflow.py next "$TASK"
 
 进入动作 2 前，先准备本次生图。按[单屏调用](references/image-actions.md)为屏号、类型和本版开新记录。一屏一版一次实际整屏生图，正式稿另有多次可追溯的 Figma 操作。失败和返修保留旧记录。先判断是否有已回图待登记的尝试。
 
-2. **查询设计系统。** 加载[梨花设计系统](../lihua-design-system/SKILL.md)了解约定。混合任务按[本轮实时查询](references/figma-lookup.md)以官方 Figma MCP 读取指定源库的变体、逻辑尺寸、文字槽和变量绑定，实看本轮按需导出的组件图，登记实例用途或仅作参考的理由。本地目录辅助定位，勿把上轮记录或同名库当成当轮查询。[组件查询脚本](scripts/lookup.py)
+2. **查询设计系统。** 加载[梨花设计系统](../lihua-design-system/SKILL.md)了解约定。混合任务按[本轮实时查询](references/figma-lookup.md)以官方 Figma MCP 读取指定源库的变体、逻辑尺寸、文字槽和变量绑定，使用用户定期更新的全量本地切图库。按本轮选定的变体打开对应 PNG，记录用途、快照和来源，归档后作为实际 ImageGen 输入。正常制作不重复导出组件切图，不自动改库。保留当轮在线读回和 App 图库查询。[组件查询脚本](scripts/lookup.py)
 3. **检索 App 图库。** 使用[图库检索方法](references/library.md#正式生图的当轮图库查询)，在同一本次尝试中单独实际检索，打开候选页面，选定本屏取用的布局或控件关系。**每次生成页面基准图、状态图、正式候选方案或它们的修订版，都执行动作 2 和 3**。可以再次选用同一素材；本轮的两份查询结果各自留档。从已有基准制作状态图时，同样执行两次查询。选前纯文字方向示意以空图输入制作。[图库查询实现](scripts/lookup.py)
 4. **逐屏设计。** 所有生成类型都使用本技能内置的[通用 UI 设计 · 出图前逐屏设计](references/general-ui-design/before-generation.md)，写出本屏任务、阅读顺序、布局、文字主次和可改/保护区域。局部修改写清边界；方向示意写清选择依据；状态写清本轮变化。
 5. **准备单屏生图输入。** 逐字文案来自逐屏清单。按当前目标组织有序输入、用途和提示词，核实每张原图。制作状态图时，第一张输入始终是该页基准图；状态修订时另附待修旧图定位症状。调用前核对原型排除清单；正式输入还须排除选前示意及其衍生图。若本地快照不足，补取可追溯来源；权限或业务冲突才请用户处理。[输入顺序与提示词组装](scripts/image_actions.py)

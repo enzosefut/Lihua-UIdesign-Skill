@@ -329,8 +329,9 @@ def _prompt(run, context, design, inputs, evidence, previous):
         for item in components:
             variant = json.dumps(item.get('variant', {}), ensure_ascii=False)
             lines.append(f'{item.get("family", item["id"])} {variant}，逻辑尺寸 {item.get("logical_size")}')
-            if item.get('text_slots'):
-                lines.append(json.dumps(item['text_slots'], ensure_ascii=False))
+            slots = [slot for slot in item.get('text_slots', []) if slot.get('visible') is not False]
+            if slots:
+                lines.append(json.dumps(slots, ensure_ascii=False))
 
     copy = _lines(context.get('copy'), 'workflow screen copy', unique=False)
     if copy:

@@ -292,6 +292,7 @@ def _parse(argv):
             search.add_argument("--ui", action="append", default=[], help="按界面形态筛选")
     figma = actions.add_parser("figma-design-system", help="登记本轮实际 Figma 查询和所选组件原图")
     figma.add_argument("task", type=Path)
+    figma.add_argument("--root", type=Path, help="本轮指定的全量本地切图库目录，默认用配套梨花设计系统")
     figma.add_argument("run_id")
     figma.add_argument("--receipt", type=Path, required=True, help="实际 MCP 回执与选图记录")
     select = actions.add_parser("select", help="从同轮已查询的候选中选图")
@@ -314,7 +315,7 @@ def main(argv=None):
             library_key = figma_lookup.library_key(task)
             if args.action == "figma-design-system":
                 expect(library_key, "仅混合任务使用实时 Figma 组件查询")
-                record = figma_lookup.register(directory, run, library_key, read_json(args.receipt))
+                record = figma_lookup.register(directory, run, library_key, read_json(args.receipt), root=args.root)
                 record["receipt_sha256"] = _integrity(record)
                 category = "design-system"
             else:

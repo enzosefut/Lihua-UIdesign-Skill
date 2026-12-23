@@ -1,44 +1,60 @@
-# 本轮从 Figma 读取梨花组件
+# 本轮核对 Figma 组件与本地切图
 
-每个正式基准、状态、候选和修订轮各自查询。沿用任务指定的 `workflow.json` 中 `figma.library_file_key`。仅按此次需要读取候选和导出选中变体。原有本地索引可辅助定位节点，混合任务凭证使用实际 Figma 读回。App 图库仍用原命令，独立实看并登记。
+每个基准、状态、正式候选和修订轮，都要重新读取组件属性和检索 [App 图库](library.md#正式生图的当轮图库查询)。按任务的 `figma.library_file_key` 读取源库，新建任务默认使用[梨花组件库](https://www.figma.com/design/05gUNwjkjMts6RdEfBaWs8/?node-id=0-1)。普通需求只读[全量本地切图库](../../lihua-design-system/SKILL.md)。可以跨轮选同一张图，每轮要保留独立的查询、实看和用途记录。
 
-1. 查本轮所需组件的准确节点 ID。可按选定库查 Figma 组件，或从同一源库的既有索引找定位线索。同名变体必须核对库和款式。用官方 Figma MCP 建立或复用本次任务会话，按开发技能要求读取源库。
-2. 将 [只读查询脚本](../scripts/figma_lookup.js) 顶部 `request` 填成本轮 `run_id`、源库 `file_key` 和当前查询的 `node_ids`，实际调用源库 `use_figma`。给复杂组件缩小单次查询范围，分批保留完整返回。表单返回内有组件 ID、源 key、组件族、变体、逻辑宽高、布局、字号与变量绑定。样式或变量解析为 `null` 时标注缺口。只读返回不证明项目文件已可导入该实例。
-3. 按本轮场景选择源节点，每个选中节点用官方 `download_assets` 在该源库导出原始 PNG，核对格式、尺寸和局部外观。实际打开原图，说明本屏用途。默认 `use: "instance"`，正式画板须用对应的组件实例。仅用于视觉参考时明确填 `use: "reference"` 和理由。记录真实导出调用、源文件 key、组件节点 ID 和原始文件 SHA-256。
+## 选取和核对
 
-准备下面这样的 JSON。每条 `lookups[].result` 复制本轮真实 MCP 返回的完整数据。保留可定位会话及实际调用的 `chat`、`call_id`。工具另有结果定位时也一并记录。示例中的标记需替换为真实值。
+1. 凭场景、操作层级、款式和状态查找本地组件。按准确的组件和变体核对，多个库可能使用相同节点编号。打开 `imagegenInput` 的原图，结合组件说明和本轮需求选图。没有独立可见内容的内部构件，用 `parentReferenceId` 定位上层组件，另查该上层组件的真实 ID。
+2. 加载官方 Figma 技能，建立或复用本次任务会话。在[只读查询脚本](../scripts/figma_lookup.js)的 `request` 填入本轮 `run_id`、源库 `file_key` 和准确的 `node_ids`，在该源文件实际调用 `use_figma`。核对真实文件、组件组、变体 key、逻辑宽高、布局、文字槽、样式和变量绑定。若工具未返回当前文件 key，核对实际 MCP 请求。同时保留隐藏文字和被覆盖的槽位。生图提示及可见文案审计只用当前显示的文字，隐藏层宽度不作为按钮高度或宽度依据。样式、变量解析缺失时标注具体字段。源库可读不代表目标文件可导入实例。
+3. 查询太大时减少一批的节点数。单个复杂组件从 `part: 0` 开始。返回 `component_part` 时，将 `part` 改为 `next_part` 的值继续读同一节点，直到返回 `null`。在 `lookups` 中连续、按序保留各次调用的完整结果。登记时自动合并。漏批、顺序错误或内容变化时重新读取该组件。
+4. 核实选图和本轮组件的外观、状态与用途一致。逻辑尺寸来自实际组件，PNG 可能包含阴影或像素取整。文件、节点、组件 key、组件组、变体属性和逻辑尺寸由脚本比对。颜色或文字样式可能单独更新，主代理还要对照真实绑定和实图。缺图或不一致时按下方办法处理。
+
+```sh
+python3 -B ../lihua-design-system/scripts/lihua_catalog.py find 'Button 按钮' 'size=large' 'style=level 1,' 'state=default'
+```
+
+## 按轮归档
+
+下面的 `result` 要替换为实际 MCP 返回对象。保留可定位到真实调用的 `chat` 和 `call_id`。每个选中变体只写一次。默认 `instance` 要求画板有对应真实实例。仅供外观参照时填写 `reference`，说明实际用途。
 
 ```json
 {
   "lookups": [
     {
-      "file_key": "GnNgslwynLHcG55RRlDcmw",
-      "call_reference": {"chat": "<查询所在会话>", "call_id": "<实际读取调用>"},
-      "result": "<用实际 use_figma 返回的对象替换整个字符串>"
+      "file_key": "05gUNwjkjMts6RdEfBaWs8",
+      "call_reference": {"chat": "<本轮会话>", "call_id": "<查询调用>"},
+      "result": "<替换成完整的 use_figma 返回对象>"
     }
   ],
   "selected": [
-    {
-      "id": "36:301",
-      "use": "instance",
-      "reason": "本屏主操作采用 Large 强调按钮",
-      "export": {
-        "file_key": "GnNgslwynLHcG55RRlDcmw",
-        "node_id": "36:301",
-        "path": "/absolute/real-tool-export.png",
-        "sha256": "<实际 PNG 哈希>",
-        "call_reference": {"chat": "<导出所在会话>", "call_id": "<实际导出调用>"}
-      }
-    }
+    {"id": "36:301", "use": "instance", "reason": "本屏主操作采用一级 Large 按钮，高度保持 48 px，宽度按容器调整"}
   ]
 }
 ```
 
 ```sh
-shasum -a 256 "/absolute/real-tool-export.png"
-python3 scripts/lookup.py figma-design-system "$TASK" "$RUN" --receipt "$TASK/本轮Figma查询.json"
+python3 -B scripts/lookup.py figma-design-system "$TASK" "$RUN" --receipt "$TASK/本轮Figma查询.json"
 ```
 
-命令将实际选图原样归档到本轮 `component-references/`，把结果、用途、原图尺寸和哈希写到 `ds.json`。准备阶段可更新本轮选图，用新的完整清单重新登记。正式开始后身份和证据固定。仍需完成同轮图库查询才进入 `start`。实际生图使用 `start` 核定的归档图路径。
+默认从配套设计系统解析本地切图。指定同一源库的其他完整快照时附加 `--root /绝对路径`。不要手填 `local_reference`。登记后在本轮 `ds.json` 核对查询、用途、逻辑尺寸、快照日期、来源路径和文件摘要。脚本将选图原样归档到 `component-references/`。准备期可重新登记完整清单。完成本轮 App 图库查询和选图后，使用 `start` 给出的有序原图路径作为实际 ImageGen 输入。
 
-脚本校对本轮身份、源库、节点、记录结构及 PNG 摘要。主代理对照工具记录，核实传入的文件、读取结果、导出节点和实际图片，确认用的是指定库。MCP 未返回当前文件 key 时从实际请求核对。旧查询或其他轮次的调用凭证不能补当前轮。发现源变体或其规范已更新，按原流程检查受影响范围，为仍在准备的轮次重查。进入正式制作后按原规则开新版。
+## 缺图或源库已变更
+
+确认当前变体和可用上层组件，优先选用符合本轮需求的同源原图。如果仍缺少有效切图，可用官方 `download_assets` 对该源节点单独导出至任务目录。实看并核实文件、节点和 PNG 原始字节，用 `shasum -a 256` 计算摘要。只为这一项在 `selected` 的对象内增加下列 `export` 字段，保留实际调用位置。不得使用本地旧图冒充临时导出。
+
+```json
+{
+  "id": "36:301",
+  "use": "instance",
+  "reason": "当前变体已更新，采用同节点本轮导出图",
+  "export": {
+    "file_key": "05gUNwjkjMts6RdEfBaWs8",
+    "node_id": "36:301",
+    "path": "/absolute/real-tool-export.png",
+    "sha256": "<实际 PNG 摘要>",
+    "call_reference": {"chat": "<本轮会话>", "call_id": "<实际导出调用>"}
+  }
+}
+```
+
+普通需求不改共享切图。用户提出同步时按[全量更新说明](../../lihua-design-system/refresh.md)执行。已开始的混合轮次按当轮实际归档复核，兼容原来的逐项导出记录。新版规范影响现有稿件时查明[关联范围](delivery.md)，按原流程另开新版，不覆盖已审输入和决定。

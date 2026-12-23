@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### 2026-12-23 · 接入指定梨花组件库和全量本地切图
+
+- 新任务默认使用[梨花组件库](https://www.figma.com/design/05gUNwjkjMts6RdEfBaWs8/?node-id=0-1)。每轮用 MCP 核对实际变体、尺寸和文字槽，优先选用由用户定期更新的同源本地切图，减少重复导出。独立保留当轮 App 图库检索、实看、输入顺序、角色、签审和反馈流程。
+- 组件按源文件、组件组、变体 key、状态和逻辑尺寸匹配。本轮保留原图副本、来源快照和摘要，后续更新本地库不影响混合轮次的归档。支持复杂组件分批读回、追踪本地切图的使用范围及复核原有导出凭证。隐藏文案留在节点记录中，提示词和可见文字复核只取当前展示的文字。
+- 涉及 `SKILL.md`、`V1.1-技能改造方案.md`、`references/{routing,library,figma-lookup,imagegen-inputs,delivery}.md`、`scripts/{lookup,figma_lookup,figma_actions,figma_audit,image_actions,delivery}.py`、`scripts/figma_lookup.js`。本地取图依赖相邻的 [lihua-design-system](../lihua-design-system/SKILL.md) 及其索引读取脚本。
+- 通过原有 70 项回归、仓库外 35 项检查及 12 项使用本地切图的模拟流程。实测 Figma 只读查询、图文卡片分批合并、真实 App 图库检索和生图前门禁。两项技能格式与本地链接核验通过。本次未执行真实生图或写入 Figma。
+
 ## 1.1.0 · 2026-12-22
 
 - 按 [V1.1 改造方案](V1.1-技能改造方案.md) 在原安装目录升级。保留十项动作、五阶段、原型隔离、两次真实查询、真实用户决定、返修分工和旧任务接续。新需求使用 `init --hybrid`。更新 `SKILL.md`、`agents/openai.yaml`、`references/steps/`、制作、审核、路由及交付说明。
