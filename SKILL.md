@@ -1,7 +1,7 @@
 ---
 name: lihua-ui-design-precision-image
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
 description: 根据梨花 App 需求用 ImageGen 设计整屏，再用官方 Figma MCP 制作可编辑基准、状态和候选，核验组件约束与视觉效果。逐屏审查并保存本次需求的人类反馈，全量主审后按用户点名探索。原型仅供理解业务和大致位置。
 ---
 
