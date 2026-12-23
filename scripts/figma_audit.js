@@ -1,5 +1,8 @@
 const target = { file_key: "FILE_KEY", page_id: "PAGE_ID", frame_id: "FRAME_ID", offset: 0 }
 
+// Set component_guard: true in target for new formal hybrid rounds.
+const componentGuard = target.component_guard === true && !target.legacy
+
 // Read only. The file shown in the MCP request remains the source of truth if
 // the Plugin API does not expose figma.fileKey.
 const runtimeFileKey = figma.fileKey
@@ -15,10 +18,14 @@ const frame = await figma.getNodeByIdAsync(target.frame_id)
 if (frame?.type !== "FRAME" && !(target.allow_component === true && frame?.type === "COMPONENT")) {
   throw new Error("Could not resolve the expected Figma frame")
 }
+const outerTransforms = []
 let ancestor = frame.parent
 let frameVisible = frame.visible && frame.opacity > 0
 while (ancestor && ancestor.type !== "PAGE") {
   frameVisible = frameVisible && ancestor.visible !== false && ancestor.opacity !== 0
+  if (componentGuard && "absoluteTransform" in ancestor) {
+    outerTransforms.push({ id: ancestor.id, type: ancestor.type, absolute_linear: readGeometry(ancestor).absolute_linear })
+  }
   ancestor = ancestor.parent
 }
 if (ancestor?.id !== page.id) throw new Error("The frame does not belong to the expected page")
@@ -77,6 +84,15 @@ const textFields = [
 const [[a, b, tx], [c, d, ty]] = frame.absoluteTransform
 const determinant = a * d - b * c
 if (!Number.isFinite(determinant) || determinant === 0) throw new Error("Invalid frame transform")
+function readGeometry(node) {
+  const [[a, b], [c, d]] = node.absoluteTransform
+  const box = node.absoluteBoundingBox
+  return {
+    absolute_linear: [a, b, c, d],
+    absolute_bounds: box ? [box.x, box.y, box.width, box.height] : null,
+  }
+}
+
 function position(node) {
   const [[, , x], [, , y]] = node.absoluteTransform
   return [(d * (x - tx) - b * (y - ty)) / determinant, (a * (y - ty) - c * (x - tx)) / determinant]
@@ -136,6 +152,7 @@ async function capture({ node, parentId }) {
     rotation: node.rotation,
     ...properties(node, visualFields),
     ...properties(node, layoutFields),
+    ...(componentGuard ? readGeometry(node) : {}),
   }
   record.has_image = hasImage(node)
   // Source suffixes are only comparable within the matched ancestor instance.
@@ -157,6 +174,7 @@ async function capture({ node, parentId }) {
     for (const part of node.getStyledTextSegments(textFields)) {
       record.text_ranges.push({ ...part, styleKey: await styleKey(part.textStyleId) })
       collectAliases(part.boundVariables, aliases)
+      if (componentGuard) collectAliases(part.fills, aliases)
     }
     record.text_truncation = node.textTruncation
     record.text_auto_resize = node.textAutoResize
@@ -200,7 +218,11 @@ const result = {
   frame_visible: frameVisible,
   width: frame.width,
   height: frame.height,
-  frame_properties: { ...properties(frame, visualFields), ...properties(frame, layoutFields), has_image: hasImage(frame) },
+  frame_properties: {
+    ...properties(frame, visualFields), ...properties(frame, layoutFields), has_image: hasImage(frame),
+    ...(componentGuard ? readGeometry(frame) : {}),
+  },
+  ...(componentGuard ? { component_guard: 1, outer_transforms: outerTransforms } : {}),
   offset: target.offset,
   total: entries.length,
   next_offset: null,

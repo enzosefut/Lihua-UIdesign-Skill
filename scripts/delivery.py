@@ -1,21 +1,21 @@
 """Build a review canvas or a versioned final package from the selected production screens."""
 import argparse
-from collections import defaultdict
-from datetime import datetime, timezone
 import hashlib
-from html import escape
 import json
-from pathlib import Path
 import shutil
 import sys
 import tempfile
+from collections import defaultdict
+from datetime import datetime, timezone
+from html import escape
+from pathlib import Path
 from urllib.parse import quote
-from zipfile import ZipFile, ZIP_DEFLATED
+from zipfile import ZIP_DEFLATED, ZipFile
 
-import figma_actions
-import workflow
 import delivery_package
+import figma_actions
 import image_actions
+import workflow
 from approval_source import locate_user_event, verify_user_event
 from shared import digest, expect, lock, read_json, safe_id, write_json
 
@@ -41,6 +41,8 @@ def read_selected(task, items):
                 evidence[key] = run[key]
         if run.get("captures"):
             evidence.update(art=run["art"], intent_sha256=run["intent_sha256"], captures=run["captures"])
+            if run.get("reused_art"):
+                evidence["original_art_run"] = run["page_source"]["run_id"]
             evidence["figma"] = run["captures"][-1]
         for category, filename in (("design_system", "ds.json"), ("gallery", "gallery.json")):
             receipt_file = task / "runs" / run_id / filename
@@ -118,6 +120,9 @@ def selection_version(task, partial, omission=None):
 
 def compose(task, partial, omission=None):
     family, entries, selection, key = selection_version(task, partial, omission)
+    if read_json(task / 'workflow.json').get('visual_schema'):
+        from visual_board import report
+        report(task)
     omissions = set(omission["formats"]) if omission else set()
     out = task / ("previews" if partial else "deliveries")
     out.mkdir(parents=True, exist_ok=True)
@@ -171,6 +176,10 @@ def impact(task, source):
                 refs.add(file.parent / "raw.png")
                 for asset in read_json(file.parent / "design-intent.json")["assets"]:
                     refs.add(Path(asset["path"]).resolve())
+                for capture in run["captures"]:
+                    call_file = file.parent / capture["directory"] / "figma-calls.json"
+                    if capture.get("visual") or run.get("visual_schema"):
+                        refs.update(Path(a["path"]).resolve() for a in read_json(call_file).get("repair_assets", []))
                 frame = run["captures"][-1]
                 selected = run["lookup"]["design_system"]
                 refs.update(Path(c["local_reference"]["path"]).resolve() for c in selected if "local_reference" in c)

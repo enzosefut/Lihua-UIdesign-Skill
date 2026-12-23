@@ -68,13 +68,15 @@ def _match(parent, node):
 
 
 class Geometry:
-    def __init__(self, contract, checks, issues, manual):
+    def __init__(self, contract, checks, issues, manual, *, strict=False):
         self.contract = contract
+        self.strict = strict
         self.components = contract["components"]
         self.checks = checks
         self.issues = issues
         self.manual = manual
         self.by_family = {spec["family"]: spec["family_id"] for spec in self.components.values()}
+        self.family_keys = {spec["family_key"] for spec in self.components.values() if spec.get("family_key")}
         self.context = {}
         self.texts = defaultdict(int)
         self.found = defaultdict(set)
@@ -121,6 +123,9 @@ class Geometry:
             return
         observed = bound_keys(node.get("bound_variables", {}), node.get("variables", {}))
         for field, wanted in sorted(expected.items()):
+            if self.strict:
+                self.binding(node, field, wanted, observed, role)
+                continue
             # Business-state and monochrome icon colors can change their semantic token.
             if field.startswith("fills") and (role == CAROUSEL or role.startswith("Icon/")):
                 self.guard(
@@ -130,6 +135,40 @@ class Geometry:
                 self.review(node, f"源库未解析 {field} 的变量，回到真实绑定核实该字段。")
             else:
                 self.guard(node, field, wanted, observed.get(field), rule="binding")
+
+    def binding(self, node, field, wanted, observed, role, *, label=None):
+        actual = observed.get(field)
+        label = label or field
+        if field not in observed:
+            self.guard(node, label, wanted or "保留源变量绑定", None, False, "binding")
+        elif not (wanted and actual):
+            self.review(node, f"核实 {label} 的绑定。源库或产出中的变量 key 无法解析，"
+                              "读取真实变量的 key、所属库及语义用途。")
+        else:
+            semantic = field.startswith("fills") and (role == CAROUSEL or role.startswith("Icon/"))
+            if semantic and wanted != actual:
+                self.review(node, f"核对 {label} 换用的实际变量 {actual} 与图标或状态的语义是否一致。")
+            self.guard(node, label, wanted, actual, semantic or equal(wanted, actual), "binding")
+
+    def text_fill_bindings(self, node, bindings, ranges, role, *, mixed):
+        for i, part in enumerate(ranges):
+            for field, wanted in bindings.items():
+                if not (field.startswith("fills[") and field.endswith("]")):
+                    continue
+                label = f"text[{i}].{field}"
+                segment_paints = part.get("fills")
+                if not isinstance(segment_paints, list):
+                    self.review(node, f"回读 {label} 对应文字段的实际颜色变量，确认内容覆盖后仍保持源绑定。")
+                    continue
+                observed = {}
+                for j, paint in enumerate(segment_paints):
+                    alias = (paint.get("boundVariables") or {}).get("color")
+                    if alias:
+                        observed.update(bound_keys(alias, node.get("variables", {}), f"fills[{j}]"))
+                # A mixed source can assign different variables to separate text roles.
+                if mixed and field in observed and observed[field]:
+                    continue
+                self.binding(node, field, wanted, observed, role, label=label)
 
     def text(self, node, entry, parent):
         if not node.get("text", "").strip():
@@ -141,17 +180,26 @@ class Geometry:
         styles = entry["styles"]
         self.bindings(node, entry.get("bindings"), parent["family"])
         ranges = node.get("text_ranges") or []
+        if self.strict and entry.get("bindings"):
+            self.text_fill_bindings(node, entry["bindings"], ranges, parent["family"], mixed=len(styles) > 1)
         for i, segment in enumerate(ranges):
             # A mixed slot may split into more segments as content changes.
             # Every segment must use a source style and preserve its full metrics.
             if not isinstance(segment, dict):
                 continue
             actual = {**segment, "styleKey": segment.get("styleKey") or node.get("text_style_key")}
+            if self.strict and "textStyleId" in segment:
+                actual["styleKey"] = segment.get("styleKey")
             style = min(
                 styles, key=lambda s: sum(not equal(value, actual.get(k)) for k, value in s.items())
             )
             for field, wanted in sorted(style.items()):
-                self.guard(node, f"text[{i}].{field}", wanted, actual.get(field), rule="text_style")
+                segment_style_id = segment.get("textStyleId", node.get("text_style_id"))
+                if self.strict and field == "styleKey" and segment_style_id and not actual.get(field):
+                    self.review(node, f"核实第 {i + 1} 段的实际文字样式 {segment_style_id}，"
+                                      f"确认其来自源库样式 {wanted}。")
+                else:
+                    self.guard(node, f"text[{i}].{field}", wanted, actual.get(field), rule="text_style")
         if len(styles) > 1:
             self.review(node, "按实际文案逐段核对混排层级与样式位置。")
 
@@ -243,7 +291,8 @@ class Geometry:
                 self.guard(node, "scale_factor", entry.get("scale"), node.get("scale_factor"))
                 self.context[node["id"]] = dict(parent, id=node["id"], path=path)
                 return
-            if node.get("main_family") in self.by_family or node.get("name") in self.by_family:
+            if (node.get("main_family") in self.by_family or node.get("name") in self.by_family
+                    or self.strict and node.get("family_key") in self.family_keys):
                 self.guard(node, "main_key", "当前源库组件", key, False)
             else:
                 self.review(node, "核实该实例的独立素材来源或当前库未收录的构件，不可用同名异库替代。")
@@ -366,11 +415,11 @@ class Geometry:
                         )
 
 
-def audit_contract(snapshot, registered, visible, contract, design, issues, warnings, checks, manual):
+def audit_contract(snapshot, registered, visible, contract, design, issues, warnings, checks, manual, *, strict=False):
     from component_checks import audit_semantics
 
     expect(contract.get("schema") == 1 and contract.get("components"), "缺少有效的组件约束")
-    Geometry(contract, checks, issues, manual).apply(snapshot["nodes"], registered, visible)
+    Geometry(contract, checks, issues, manual, strict=strict).apply(snapshot["nodes"], registered, visible)
     audit_semantics(snapshot, registered, visible, contract, design, issues, warnings, checks, manual)
     for entry in design.get("expected_instances", []):
         for n in snapshot["nodes"]:

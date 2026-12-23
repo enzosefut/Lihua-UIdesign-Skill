@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """Track reviewed screens and page exploration for a Lihua UI design task."""
 import argparse
-from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
 
-from approval_source import current_binding, locate_user_event, parse_timestamp, verify_user_event
-from route_manifest import ROUTES, load_route_manifest, render_status_yaml
 import feedback
 import figma_actions as figma
 import prototype_sources
+from approval_source import (
+    current_binding,
+    locate_user_event,
+    parse_timestamp,
+    verify_user_event,
+)
+from route_manifest import ROUTES, load_route_manifest, render_status_yaml
 from shared import digest, expect, lock, read_json, safe_id, write_json
-
 
 TYPE = "lihua-ui-v7"
 KINDS = ("base", "state", "candidate", "preview")
@@ -77,6 +81,9 @@ def _load(task):
         expect(workflow.get('renderer') == 'hybrid' and
                figma.target(workflow.get('figma'), optional=True) == workflow['figma'],
                '混合任务的制作方式或目标配置缺失')
+    if "visual_schema" in workflow:
+        expect(workflow["visual_schema"] == 1 and workflow.get("renderer") == "hybrid",
+               "视觉审核策略不匹配，不能降级")
     # Keep historical replies, IDs, times, paths and hashes verbatim. Only the
     # workflow's vocabulary changes; render journals can contain frozen evidence.
     for run in workflow["runs"].values():
@@ -205,9 +212,16 @@ def initialize(task, family, manifest, chat_id=None, *, first_quote=None, first_
     else:
         expect(not first_item, "需要起始消息原话以核实消息 ID")
     # Historical clients send the original checklist without a figma section.
-    # The V1.1 skill always uses init --hybrid, even before a destination exists.
+    # The visual policy is bound here, never selected by individual screen authors.
+    if "page_revision" in manifest:
+        expect("figma" in manifest and type(manifest["page_revision"]) is bool,
+               "整页反馈迭代需要混合任务和布尔 page_revision")
     if "figma" in manifest:
-        workflow.update(renderer="hybrid", figma=figma.target(manifest["figma"], optional=True))
+        workflow.update(renderer="hybrid", visual_schema=1,
+                        figma=figma.target(manifest["figma"], optional=True))
+        if manifest.get("page_revision"):
+            expect('page_id' not in workflow['figma'], '先登记来源及整页副本，再绑定反馈轮目标')
+            workflow["page_revision_required"] = True
     _save(task, workflow)
     feedback.ensure(task)
     return workflow
@@ -886,6 +900,8 @@ def _status(task, workflow=None):
               "renderer": workflow.get("renderer", "imagegen"), "figma": workflow.get("figma"),
               "feedback": feedback.summary(task),
               "production_progress": progress, "pages": pages}
+    if workflow.get('visual_schema'):
+        result.update(visual_schema=1, page_revision_required=workflow.get('page_revision_required', False))
     try:
         images = _collect_images(workflow, complete=True)
     except (ValueError, OSError) as exc:
@@ -1007,8 +1023,13 @@ def _next_step(task, workflow, status, route):
     # A route can be ready before the two per-run lookups or the real tool call exist.
     # Use the run journal to distinguish starting work from resuming an existing call.
     runs = {}
+    rejected = {}
     for path in (task / "runs").glob("*/run.json"):
         run = read_json(path)
+        if run.get("status") == "rejected" and run.get("visual_schema"):
+            key = run["page"], run["kind"], run["screen"]
+            if run.get("opened_at", "") > rejected.get(key, {}).get("opened_at", ""):
+                rejected[key] = run
         if run.get("status") not in {"prepared", "started", "finished"}:
             continue
         try:
@@ -1037,6 +1058,9 @@ def _next_step(task, workflow, status, route):
                 progress = "needs_figma"
             elif not run["captures"][-1]["passed"]:
                 progress = "needs_correction"
+            elif run.get("visual_schema"):
+                from visual_review import progress as visual_progress
+                progress = visual_progress(run["captures"][-1])
         if progress == "started" and (path.parent / "raw.png").is_file():
             progress = "needs_finish"
         info = {"run_id": run["id"], "run_progress": progress, "kind": kind}
@@ -1045,7 +1069,11 @@ def _next_step(task, workflow, status, route):
     generation_actions = {"generate_or_record_sample": "base", "revise_sample": "base",
                           "refine_selected_design": "base", "generate_or_record_extensions": "state",
                           "generate_or_record_exploration": "candidate"}
-    resume_actions = {"needs_intent": "review_art_and_record_intent", "needs_figma": "capture_figma",
+    resume_actions = {"needs_board": "prepare_visual_comparison",
+                      "needs_independent_review": "independent_visual_review", "needs_decision": "decide_visual_review",
+                      "repair_figma": "repair_and_recapture_figma", "repair_asset": "replace_asset_and_recapture",
+                      "reject_for_revision": "reject_and_revise_art", "blocked_visual": "resolve_visual_blocker",
+                      "needs_intent": "review_art_and_record_intent", "needs_figma": "capture_figma",
                       "needs_correction": "correct_or_reject_figma", "needs_start": "prepare_run_inputs", "started": "check_actual_image_call",
                       "needs_finish": "finish_existing_run", "needs_review": "review_existing_run"}
     for item in available:
@@ -1060,7 +1088,20 @@ def _next_step(task, workflow, status, route):
             item["next_action"] = resume_actions[info["run_progress"]]
             item["gate_recorded"] = info["run_progress"] != "needs_start"
             item["blocker"] = None
+            if info["run_progress"] == "blocked_visual":
+                item.update(status="blocked", gate_recorded=False,
+                            blocker={"evidence": "visual_review", "reason": "同一问题未解决，补充新策略"})
             break
+        else:
+            previous = rejected.get((item["page"], kind, item.get("screen")))
+            if previous and kind in ("base", "state"):
+                try:
+                    context = _authorize(workflow, kind, item["page"], item["screen"])
+                except (ValueError, OSError):
+                    continue
+                if context == previous.get("context"):
+                    item.update(next_action="open_revision", revise=previous["id"],
+                                issues=previous["review"]["issues"])
     next_item = next((item for item in available if item["status"] == "ready"), available[0])
     return {**next_item, "available": available, "screens": screens,
             "renderer": status["renderer"], "figma": status["figma"], "feedback": status["feedback"]}
@@ -1098,7 +1139,7 @@ def main(argv=None):
     complete.add_argument("--version")
     init.add_argument("--first-quote-file", type=Path, help="核实本需求起始消息的完整原话，覆盖开单前主动反馈")
     init.add_argument("--first-item-id", help="有重复原话时指定起始用户事件")
-    init.add_argument("--hybrid", action="store_true", help="V1.1 正式制作，使用 ImageGen 与 Figma MCP")
+    init.add_argument("--hybrid", action="store_true", help="V1.2 正式制作，使用 ImageGen 与 Figma MCP")
     init.add_argument("--family", required=True)
     init.add_argument("--manifest", type=Path, required=True, help="JSON checklist from the PRD")
     init.add_argument("--chat-id", help="Exact Codex chat UUID when no active chat is provided")
@@ -1160,6 +1201,8 @@ def main(argv=None):
                                    first_quote=first_quote, first_item=args.first_item_id)
                 result = {key: state[key] for key in ("type", "family", "pages", "approval_binding", "active_chat")}
                 result.update(renderer=state.get("renderer", "imagegen"), figma=state.get("figma"))
+                if state.get("visual_schema"):
+                    result.update(visual_schema=1, page_revision_required=state.get("page_revision_required", False))
             else:
                 load_route_manifest()
                 workflow = _load(task)

@@ -1,6 +1,6 @@
 # 用 ImageGen 原稿制作可编辑 Figma
 
-用于 V1.1 正式基准、状态、候选及每次正式返修。执行者调用工具，主代理在任务目录归档、审图和签审。使用 [单屏调用](image-actions.md) 的同一个 `RUN`，不拆分用户确认。选前示意仍只做无附图的 ImageGen 调用。
+用于 V1.2 正式基准、状态、候选及每次正式返修。执行者调用工具，主代理在任务目录归档、审图和签审。使用 [单屏调用](image-actions.md) 的同一个 `RUN`，不拆分用户确认。选前示意仍只做无附图的 ImageGen 调用。
 
 ## 核对目标
 
@@ -11,6 +11,18 @@ python3 scripts/figma_actions.py bind "$TASK" "$FILE_KEY" "$PAGE_ID"
 ```
 
 只用官方 MCP。已知文件后按工具要求建立任务会话并保留返回的 sessionId。每次 `use_figma` 前加载官方 `figma-use`，写可见内容时同时加载 `figma-generate-design`，按实际技能在 skillNames 登记。组件复用看本轮 [Figma 查询](figma-lookup.md) 和制作文件可用库。文件 key、已发布的库 key、组件集 key、变体 key 和节点 ID 分别使用，禁止按同名替换。
+
+## 反馈副本上的局部修订
+
+用户看稿后提出一批调整，先执行[整页迭代](page-revision.md)的来源核对、复制和登记，再绑定目标。用新版任务列出要改的屏和受影响的派生状态；未改画板留在完整副本里做全页验收。需要维护同一基准时纳入本轮逐屏核对。合并不同任务目录的同页来源，避免分组重复复制。
+
+本轮仍 `open`、双查询、准备改动与保护项、`start`、阶段 `check`。只是 Figma 局部改动或单件素材变化，沿用所见稿的已审整屏设计时，用以下命令代替新一轮整屏调用和 `finish`。传入原归档的绝对路径。命令核对所见画板、原签审、原始 PNG 和真实调用，不得把新计划写成曾执行的新调用。重做整屏设计才走正常 ImageGen 流程。
+
+```sh
+python3 -B scripts/image_actions.py reuse-art "$TASK" "$RUN" "$PREVIOUS_TASK/runs/$OLD_RUN/run.json"
+```
+
+在登记的副本画板上执行 `intent` 和 `frame`，返回 `edit_registered_frame` 时只改该节点范围。`read_only_base` 仅执行只读复查。状态仍对照同版基准并先 `recheck`，不再重复克隆。每份回执加当前 `run.page_source` 原值，状态用 `base_reference` 记 `context.base_frame`，省略 `copied_from`。后文新建画板和克隆基准仅适用于首次制作。
 
 ## 实看原稿并记录设计意图
 
@@ -23,7 +35,19 @@ python3 scripts/figma_actions.py bind "$TASK" "$FILE_KEY" "$PAGE_ID"
   "image_sha256": "<本轮实看原稿的 SHA-256>",
   "highlights": "读者能同时看到标题、完整第一段和朗读入口",
   "relationships": "保留文稿首行位置，底部主动作与正文分开",
-  "adjustments": "按钮按库中 Large 高度 48 制作，空间从正文下的留白调整",
+  "adjustments": "文稿恢复真实文字样式，保持左对齐和阅读空间",
+  "protect": {
+    "composition": "示范在导航下方，文稿在中上部，底部集中录音",
+    "hierarchy": "两行诗句先进入视线，指导语次于文稿",
+    "layout": "示范与诗句分别靠左，段间有明显停顿",
+    "controls": "操作圆钮居中，麦克风清楚可辨，保持真实例比例",
+    "finish": "橙色入口带轻柔外投影，文字不叠投影",
+    "assets": "纯文字练习，没有额外装饰插画",
+    "highlights": "提示气泡朝向录音按钮，关系明确"
+  },
+  "adaptations": [
+    {"location":"文稿","basis":"主库文稿样式 24/34","treatment":"保持两行和左侧起读位置，调整外围间距"}
+  ],
   "assets": []
 }
 ```
@@ -50,7 +74,7 @@ python3 scripts/figma_actions.py frame "$TASK" "$RUN" > "$TASK/runs/$RUN/frame.j
 
 ## 登记实际画板
 
-使用 [节点读回](figma-audit.md) 的脚本回读、合并完整节点，再用官方 `download_assets` 导出同版 PNG。若使用 `get_screenshot`，需隔离目标、核实未被预览上限缩小。所有调用对应同一制作文件，分批写入和分页读取按时间逐条记录。下载保存实际字节，勿把临时链接当作归档。用以下格式整理回执，替换全部示例值。
+V1.2 读回脚本的目标配置必须带 `component_guard: true`，包括后续每次终审、基准及状态复读。使用 [节点读回](figma-audit.md) 的脚本回读、合并完整节点，再用官方 `download_assets` 导出同版 PNG。若使用 `get_screenshot`，需隔离目标、核实未被预览上限缩小。所有调用对应同一制作文件，分批写入和分页读取按时间逐条记录。下载保存实际字节，勿把临时链接当作归档。用以下格式整理回执，替换全部示例值。
 
 ```json
 {
@@ -70,7 +94,7 @@ python3 scripts/figma_actions.py frame "$TASK" "$RUN" > "$TASK/runs/$RUN/frame.j
 }
 ```
 
-状态另加 `copied_from`，原样填入本轮 `context.base_frame`，主代理核对实际复制调用的文件、来源和目标。返修按本轮执行者填写 `worker`。上传独立素材时记录本轮画板中的实际承载节点及上传调用。本轮创建后又删除的节点需在顶层 `removed_nodes` 逐项填写 `id`、`frame_id`、`reason`、`created_by` 和 `removed_by`，后两项分别指向本批创建和删除该节点的写入调用定位对象。制作过程中的失败、临时导入或中断定位另存回执的 `operation_history`，包含节点、处置和原始证据。主代理核实未影响其他画板。对于未完成操作，随时在本轮目录保存工作日志以便恢复。
+首次制作状态另加 `copied_from`，原样填入本轮 `context.base_frame`，主代理核对实际复制调用的文件、来源和目标。返修按本轮执行者填写 `worker`。上传独立素材时记录本轮画板中的实际承载节点及上传调用。本轮创建后又删除的节点需在顶层 `removed_nodes` 逐项填写 `id`、`frame_id`、`reason`、`created_by` 和 `removed_by`，后两项分别指向本批创建和删除该节点的写入调用定位对象。制作过程中的失败、临时导入或中断定位另存回执的 `operation_history`，包含节点、处置和原始证据。主代理核实未影响其他画板。对于未完成操作，随时在本轮目录保存工作日志以便恢复。
 
 ```sh
 python3 scripts/figma_actions.py capture "$TASK" "$RUN" "$TASK/capture.json"
@@ -80,10 +104,13 @@ python3 scripts/figma_actions.py capture "$TASK" "$RUN" "$TASK/capture.json"
 
 ## 同一次主审
 
+先走[同宽对照、独审、返修和决定](visual-review.md)。没有 `pass` 决定不能通过原签审。局部修正在同一轮用新回执附 `repair_of`，涉及素材另附 `repair_assets`。P0/P1 必须逐条复核。组件检查失败先修复，或按实际问题判退，不编造独审。
+
 回看实际工具记录和图片，先实看原稿，后实看同宽导出稿。对照亮点、阅读顺序、主次、图文比例和裁切。组件尺寸冲突服从源库和明确约束，注明重排后的效果。状态还要比基准，修订还要比旧版。审计提示逐项核实，不得将问题搁置后写通过。主代理在原五项整页观察、变化、保护项与问题之外，补充以下字段，交给原 `image_actions.py review`。其中 `image_sha256` 对应最终导出，原有 `call_reference` 仍指 ImageGen 实际调用。
 
 ```json
 {
+  "visual_decision_sha256": "<decide 输出的决定摘要>",
   "art_sha256": "<run.art.sha256>",
   "figma_receipt_sha256": "<最后一次 capture 的 receipt_sha256>",
   "figma_checks": {

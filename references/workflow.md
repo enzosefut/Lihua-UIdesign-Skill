@@ -4,7 +4,7 @@
 
 ## 启动与恢复
 
-检查 `renderer`。混合任务在 `finish` 后依次显示 `needs_intent`、`needs_figma`、`needs_review`。结构检查失败时显示 `needs_correction`。按[同轮制作](figma-production.md)处理，主审前尚未放行。任务状态中的 `feedback` 只提供任务内汇总。收到意见、恢复或收尾时按[人类反馈](feedback.md)核对原话及处理。勿用历史反馈代替当前许可。
+检查 `renderer`。混合任务收图后先显示 `needs_intent`、`needs_figma`。V1.2 完成独审和主审决定后才进入 `needs_review`，V1.1 沿用原签审步骤。结构检查失败时显示 `needs_correction`。按[同轮制作](figma-production.md)处理，主审前尚未放行。任务状态中的 `feedback` 只提供任务内汇总。收到意见、恢复或收尾时按[人类反馈](feedback.md)核对原话及处理。勿用历史反馈代替当前许可。
 
 从技能目录执行下列命令。TASK 是实际任务的目录或 `workflow.json` 路径。初始化后、恢复时、用户回复后及本轮动作完成后，用 `status` 刷新状态并核对。只读查看下一步时用 `next`。
 
@@ -18,6 +18,8 @@ python3 scripts/workflow.py check "$TASK" refine --record --page P01 --screen S0
 技能根目录的 `workflow.yaml` 用 `route.production` 配置全量页面制作与交付，用 `route.page_exploration` 配置指定页面的方案探索。
 
 从输出的 `step_file` 打开当前步骤，看 `next_action` 和 `blocker`。`available` 可显示其他可继续的事项。`status` 生成 `workflow-status.yaml` 供交接。修改展示状态文件不会改变正式证据。屏已开本轮记录时，查看 attempts 中的 run_id 与 run_progress：needs_start 表示继续准备本轮，started 先查实际工具返回，needs_finish 表示已有归档原图待补登记，needs_review 表示等待实图复核。基准、状态和探索的检查在完成 `start` 后核对已准备的输入与当前资格。样板检查核对展示前的已审图，交付检查核对当前整套终审。`--record` 登记通过结果。正式生成仍须完成本轮双查询、实际调用、登记和主代理审图。缺本地材料、记录或审图时由主代理补齐；缺真实用户决定或确有需求冲突时才向用户询问。
+
+V1.2 按 [独立审核与自主返修](visual-review.md)处理 `needs_board`、`needs_independent_review`、`needs_decision`。出现 `repair_figma` 或 `repair_asset` 回到本轮局部修改；`reject_for_revision` 先判退再开新版。阶段输入检查不代表设计已通过。
 
 | 动作 | 读取入口 | 当前证据 |
 |---|---|---|
@@ -38,7 +40,9 @@ python3 scripts/workflow.py complete "$TASK" deliver --version '<已实际交付
 
 ### 恢复与旧版切换
 
-旧 v1.0 和原 v7 记录没有 `renderer`，继续使用原始 ImageGen 轮次、本地双查询与 PNG 签审。旧客户端无 `figma` 区段、未传 `--hybrid` 的清单沿用旧协议。新需求必须按 [V1.1 初始化](routing.md#初始化) 核对 `renderer=hybrid`。不得手改旧任务日志、授权或凭证冒充 Figma 版本。要用旧稿重做则新建任务，记录原图和适用范围。混合任务在回读不一致时先核实实际节点；历史回执不能证明画板当前未变化。
+新建的混合任务固定 `visual_schema=1`。已有 V1.1 任务按原证据和采集格式接续，不伪造独立审核。人工反馈修改另开 [V1.2 副本轮次](page-revision.md)，原任务保留。新任务不能手动删除版本字段、选旧命令或复用旧审核绕过新门禁。
+
+旧 v1.0 和原 v7 记录没有 `renderer`，继续使用原始 ImageGen 轮次、本地双查询与 PNG 签审。旧客户端无 `figma` 区段、未传 `--hybrid` 的清单沿用旧协议。新需求必须按 [V1.2 初始化](routing.md#初始化) 核对 `renderer=hybrid` 和 `visual_schema=1`。不得手改旧任务日志、授权或凭证冒充 Figma 版本。要用旧稿重做则新建任务，记录原图和适用范围。混合任务在回读不一致时先核实实际节点；历史回执不能证明画板当前未变化。
 
 接续本技能创建的任务时，先读取当前状态及已保存的证据，从最早失效的一步继续。若工具已经回图且可核实实际调用，按[中断恢复](image-actions.md#中断与恢复)续登同一轮。证据改变时定位受影响的本页和状态，保留旧图和调用记录，已确认且未变的范围继续使用。换基准重新检查同页状态，按新版继续，不把已确认旧图的结论套在新版上。图源有问题时按[误用原型后的恢复](imagegen-inputs.md#误用原型后的恢复)处理。
 

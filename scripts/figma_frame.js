@@ -2,12 +2,25 @@
 // Run in the authorized production file via the official use_figma tool.
 const plan = null
 if (!plan || !plan.file_key || plan.library_file_key === plan.file_key ||
+    plan.file_key === "05gUNwjkjMts6RdEfBaWs8" ||
     !figma.fileKey || figma.fileKey !== plan.file_key) {
   throw new Error("Cannot verify the destination document. No frame created.")
 }
 const page = await figma.getNodeByIdAsync(plan.page_id)
 if (page?.type !== "PAGE") throw new Error("Destination page unavailable")
 await figma.setCurrentPageAsync(page)
+if (plan.existing_frame) {
+  const existing = await figma.getNodeByIdAsync(plan.existing_frame)
+  if (existing?.type !== "FRAME") throw new Error("Missing registered revision Frame")
+  let parent = existing.parent
+  while (parent && parent.type !== "PAGE") {
+    if (["INSTANCE", "COMPONENT", "COMPONENT_SET"].includes(parent.type)) throw new Error("Unsafe frame scope")
+    parent = parent.parent
+  }
+  if (parent?.id !== page.id) throw new Error("Revision frame outside the registered Page")
+  return { status: plan.read_only ? "read_only_base" : "edit_registered_frame", run_id: plan.run_id, file_key: figma.fileKey,
+    page_id: page.id, frame_id: existing.id, createdNodeIds: [], mutatedNodeIds: [] }
+}
 const collisions = page.children.filter(node => node.name === plan.name)
 if (collisions.length) {
   return { status: "inspect_existing", run_id: plan.run_id,

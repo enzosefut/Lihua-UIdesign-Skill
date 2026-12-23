@@ -6,7 +6,7 @@
 
 正式轮次先看[组件约束与计划字段](component-constraints.md)，在原逐屏计划按需列出允许的 `component_adjustments` 和真实 `viewport_size`。核对 `start` 返回的 `constraint_sha256`、提示词与本轮图片。不得改动冻结文件或用旧查询替代。
 
-V1.1 正式轮次在 `start` 前[绑定已授权的目标](figma-production.md#核对目标)，在 `finish` 后按[制作与回读](figma-production.md)完成同轮 Figma 画板，再签审。仅选前示意和旧任务直接审 ImageGen 成图。计划可以另填 `logical_size` 指定 Figma 逻辑尺寸，默认 `[375,812]`。多次使用同一变体时填 `expected_instances`，例如 `[{"key":"实际变体key","count":3}]`，按本轮真实计划核实数量。
+V1.2 正式轮次在 `start` 前[绑定已授权的目标](figma-production.md#核对目标)，在 `finish` 后按[制作与回读](figma-production.md)完成同轮 Figma 画板，再签审。仅选前示意和旧任务直接审 ImageGen 成图。计划可以另填 `logical_size` 指定 Figma 逻辑尺寸，默认 `[375,812]`。多次使用同一变体时填 `expected_instances`，例如 `[{"key":"实际变体key","count":3}]`，按本轮真实计划核实数量。
 
 用页号和屏号开启实际制作的轮次。需要用户许可的状态或方案探索，先登记对应决定。示例中 `TASK` 是包含 `workflow.json` 的绝对目录，`SCRIPTS` 是本技能 `scripts/` 目录的绝对路径。
 
@@ -94,6 +94,8 @@ python3 "$SCRIPTS/image_actions.py" process "$TASK" "$RUN" "$TASK/processing.jso
 路径可相对任务目录或用绝对路径。脚本保留原图哈希与尺寸以及处理后的选图。主代理用处理后的实际 PNG 和哈希审图，确认比例、内容完整性与目标尺寸。后续状态使用本页当前已审基准图。
 
 ## 整页审核
+
+新混合任务正式稿必须先[准备对照、独审并形成决定](visual-review.md)。除下面的共同字段外，同次回执附 `visual_decision_sha256` 和[结构及组件观察](figma-production.md#同一次主审)。人工反馈仅改已审画板时可[复用原稿](figma-production.md#反馈副本上的局部修订)。
 
 下例为共同字段。混合正式稿必须另加[原稿与画板审核字段](figma-production.md#同一次主审)。`image_sha256` 指本轮最终 Figma 导出稿。已启用混合制作时，`process` 只在登记设计意图前用于获准的原稿尺寸处理。
 

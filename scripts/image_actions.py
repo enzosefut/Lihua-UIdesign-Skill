@@ -2,23 +2,22 @@
 """Prepare, record, and review one versioned whole-screen ImageGen call."""
 
 import argparse
-from datetime import datetime, timezone
-from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import struct
 import sys
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 from zlib import crc32
 
 import figma_actions as figma
 import lookup
+import workflow
 from prototype_sources import check_inputs
 from shared import digest, expect, lock, read_json, safe_id, write_json
-import workflow
-
 
 KINDS = ('base', 'state', 'candidate', 'preview')
 LEGACY_CANDIDATE_KIND = 'a'
@@ -101,8 +100,11 @@ def open_run(task, kind, page, screen, *, revise=None):
                         and item.get('scope_revision', 1) == scope_revision]
             expect(not any(item['status'] in OPEN_STATUSES for item in matching),
                    'This screen already has an open run. Finish reviewing it or abandon it first.')
-            expect(revise or not any(item['status'] == 'rejected' and item['context'] == context for item in matching),
-                   'Open a worker revision with --revise and the rejected run ID.')
+            rejected = [item for item in matching if item['status'] == 'rejected' and item['context'] == context]
+            expect(revise or not rejected, 'Open a worker revision with --revise and the rejected run ID.')
+            if rejected and rejected[0].get('visual_schema'):
+                latest = max(rejected, key=lambda item: item['opened_at'])
+                expect(revise == latest['id'], '须从本屏最新判退轮次接续，不能跳过未解决问题')
         if revise:
             parent = _load(task, revise)
             expect(parent.get('scope_revision', 1) == scope_revision,
@@ -116,8 +118,17 @@ def open_run(task, kind, page, screen, *, revise=None):
             'status': 'prepared', 'revise': revise, 'scope_revision': scope_revision,
             'actor': 'worker' if revise and kind in ('base', 'state') else 'main',
         }
-        if read_json(task / 'workflow.json').get('renderer') == 'hybrid' and kind != 'preview':
+        state = read_json(task / 'workflow.json')
+        if state.get('renderer') == 'hybrid' and kind != 'preview':
             run.update(renderer='hybrid', opened_at=datetime.now(timezone.utc).isoformat())
+            if state.get('visual_schema') == 1:
+                run['visual_schema'] = 1
+                if revise:
+                    run['revision_sha256'] = figma.fingerprint(parent)
+                if state.get('page_revision_required'):
+                    from page_revision import source
+                    run['page_source'] = source(task, figma.target(state['figma']), screen, state=state)
+                    expect(run['page_source'], '未核实的 Page 副本不能开始制作')
         _directory(task, run['id']).mkdir(parents=True, exist_ok=False)
         return _save(task, run)
 
@@ -246,6 +257,9 @@ def _references(task, run, context, design, previous):
         _add_source(task, inputs, context, design, 'edit_target', '已有页面是本轮局部编辑的底稿，保留范围外的内容。')
     elif not previous and run['kind'] == 'base':
         _add(inputs, context['base'], 'edit_target', '以现有页面基准图为底稿，保留这次需求之外的内容。')
+    if run.get('page_source') and not any(i['sha256'] == run['page_source']['sha256'] for i in inputs):
+        _add(inputs, run['page_source']['path'], 'previous' if inputs else 'edit_target',
+             '对照本次反馈定位的旧版，保留未授权变更的区域。')
     if previous:
         role = 'previous' if inputs else 'edit_target'
         _add(inputs, previous['image'], role, '依据本轮的修改项和上一轮审图问题检查待修旧图。')
@@ -284,7 +298,9 @@ def _design(plan, context, run):
     changes = _lines(plan.get('changes'), 'changes')
     if run['kind'] in ('base', 'candidate') and (context.get('source') or context.get('base')):
         expect(bool(changes) and bool(preserve), 'Local designs need their specific changes and protected items')
-    if run['kind'] == 'state' or run['revise']:
+    if run.get('page_source', {}).get('read_only'):
+        expect(not changes and preserve, '只读基准的 changes 应为空，保留实际保护范围')
+    elif run['kind'] == 'state' or run['revise'] or run.get('page_source'):
         expect(bool(changes) and bool(preserve), 'An edit needs its specific changes and protected items')
     size = plan.get('required_size')
     expect(size is None or (isinstance(size, list) and len(size) == 2 and
@@ -323,6 +339,12 @@ def _prompt(run, context, design, inputs, evidence, previous, *, constraint_line
         lines += ['上一轮实看发现的问题：', *previous['review']['issues']]
     for index, item in enumerate(inputs, 1):
         lines.append(f'输入图 {index}（{item["role"]}）：{item["reason"]}')
+    if run.get('visual_schema') and 'reuse_gallery' in design:
+        reuse = design['reuse_gallery']
+        available = {item['id'] for item in evidence['gallery']}
+        expect(isinstance(reuse, dict) and reuse and set(reuse) <= available
+               and all(_text(detail) for detail in reuse.values()), '指定复用须引用本轮已选 App 图库 ID 和实际部位')
+        lines.extend(f'按 App 现有设计复用 {key} 中的 {value}，保留结构与状态表达。' for key, value in reuse.items())
     components = evidence.get('design_system', [])
     if components:
         lines.append('组件与排字按本次查到的真实变体执行：')
@@ -335,6 +357,9 @@ def _prompt(run, context, design, inputs, evidence, previous, *, constraint_line
 
     if constraint_lines:
         lines.extend(constraint_lines)
+    if run.get('visual_schema'):
+        lines.append('保留清单文字和必要教学、风险提示。禁止加入引导点击、滑动或重复解释按钮的说明，交互备注不进画面。')
+        lines.append('沿用指定 App 设计。固定组件高度、比例、状态和绑定优先，冲突时改外围布局或延长页面。')
 
     copy = _lines(context.get('copy'), 'workflow screen copy', unique=False)
     if copy:
@@ -508,7 +533,11 @@ def _verify_recorded_call(task, run):
         constraints, audit = figma.verify(task, run)
     else:
         constraints, audit = None, None
-    _, output = _actual_call(run, run['call'])
+    if 'reused_art' in run:
+        from visual_review import check_reuse
+        output = check_reuse(task, run)
+    else:
+        _, output = _actual_call(run, run['call'])
     images = [output, {'path': run['image'], 'sha256': run['sha256']}]
     if processing := run.get('processing'):
         images.extend([{'path': processing['source'], 'sha256': processing['source_sha256']},
@@ -546,6 +575,7 @@ def finish(task, run_id, receipt):
             expect(run['call'] == receipt, 'This run already has a different completed call')
             _verify_recorded_call(task, run)
             return run
+        expect(not run.get('page_source', {}).get('read_only'), '复核未改基准须用 reuse-art')
         expect(run['status'] == 'started', 'Only a started run can finish')
         locator, output = _actual_call(run, receipt)
         _verify_inputs(task, run)
@@ -665,6 +695,9 @@ def review(task, run_id, report):
             expect(run['review'] == report, 'The screen already has an immutable review')
             return run
         passed = _review_result(run, report, constraint_audit=audit)
+        if run.get('visual_schema'):
+            from visual_review import require_signoff
+            require_signoff(task, run, report, passed)
         if 'review' in run:
             expect(run['review'] == report, 'Retry the pending registration using the same review')
             registered = read_json(task / 'workflow.json').get('runs', {})
@@ -694,6 +727,9 @@ def abandon(task, run_id, reason):
             expect(run['abandon_reason'] == reason, 'The previous abandon reason is immutable')
             return run
         expect(run['status'] in OPEN_STATUSES, 'Only an unfinished run can be abandoned')
+        if run.get('visual_schema') and run.get('captures'):
+            expect(not any(c.get('visual', {}).get('review') for c in run['captures']),
+                   '已独审的轮次须完成派修或正式判退，不能丢弃意见')
         if 'review' in run:
             state = read_json(task / 'workflow.json')
             expect(run_id not in state.get('runs', {}) or run_id in state.get('prototype_excluded_runs', []),
@@ -711,7 +747,7 @@ def main():
     opening.add_argument('page')
     opening.add_argument('screen')
     opening.add_argument('--revise')
-    for name in ('start', 'finish', 'process', 'review'):
+    for name in ('start', 'finish', 'process', 'review', 'reuse-art'):
         command = sub.add_parser(name)
         command.add_argument('task')
         command.add_argument('run')
@@ -723,6 +759,9 @@ def main():
     args = parser.parse_args()
     if args.command == 'open':
         result = open_run(args.task, args.kind, args.page, args.screen, revise=args.revise)
+    elif args.command == 'reuse-art':
+        from visual_review import reuse_art
+        result = reuse_art(Path(args.task).resolve(), args.run, Path(args.file).resolve())
     elif args.command == 'abandon':
         result = abandon(args.task, args.run, args.reason)
     else:

@@ -2,6 +2,16 @@
 
 ## 未发布
 
+## 1.2.0 · 2026-12-23
+
+[改造方案](V1.2.0-技能改造方案.md)在原版五阶段、十动作中加强动作 6–8。沿用原调用名、授权、原型隔离、双查询、反馈记录和交付方式。新混合任务使用 `visual_schema=1`，旧任务沿用原有证据。
+
+- **组件先行。** 继续执行 [14 条已确认规则](../lihua-design-system/constraints.md)。实际节点回读增加父层变换、可见实例、逐段样式和变量核对，疑似覆盖与无法自动确认的绑定交主审逐项复核。严禁以还原度豁免固定尺寸、缩放或母版保护。
+- **独审和返修。** 冻结设计关系，生成逐屏同宽对照，核对独立会话实际打开本版 PNG 后的结论。分别检查原稿还原、图库复用、版面疏密、必要文字和同组影响。P0/P1 未解禁止放行。分流 Figma 纠偏、单件素材更换与整屏重做，保留旧稿、实际调用和前后对照。任务内生成可打开的审核报告。
+- **反馈版本。** 复制上一版完整 Page 并递增版名。核对源页、目标画板位置、未改部分的结构及 PNG、跳转和组件来源。仅改状态的基准可只读复核。纯 Figma 修改可关联原签审实图，不消耗新的整屏生成。
+- **涉及文件。** `SKILL.md`、`agents/openai.yaml`、两个版本方案、`references/{visual-review,visual-board,page-revision,component-constraints,figma-audit,figma-production,design-quality,quality-gates,workflow,routing,intake,library,feedback,delivery,image-actions,imagegen-inputs,screen-checklist}.md`、`references/general-ui-design/before-generation.md`、`references/steps/*.md`、`scripts/{workflow,route_manifest,image_actions,figma_actions,figma_audit,component_geometry,component_protection,visual_board,visual_review,page_revision,delivery}.py` 和 `scripts/{figma_audit,figma_frame,page_revision}.js`。
+- **验证。** 原有 70 项、旧任务兼容性 116 项、新版流程 17 项、组件专项 18 项通过。仓库外回放 23 屏 31 次导出，43 份历史组件审计逐字段一致。用独立会话复看跟读、测评、报告。明确指定图库复用后拦下弹窗结构偏差。报告留白紧凑只记入观察，仍需主审判断。Figma 只读遍历测试 Page 的 1449 个节点，回读两张真实画板。离线将 48 px 改成 44 px 验证阻断。整页复制与返修写入使用模拟，未向线上写入或重新生成整屏，尚未用独立新需求完整跑通线上制作。
+
 ## 1.1.1 · 2026-12-23
 
 本版完善 V1.1 的组件一致性检查，接入指定梨花组件库、全量本地切图和 14 条已确认规则。需要配套的 [梨花设计系统](../lihua-design-system/SKILL.md)。调用名和原有任务目录保持不变。

@@ -1,9 +1,8 @@
 """Read the skill's fixed YAML schema and render a derived status view."""
-from dataclasses import dataclass
 import json
-from pathlib import Path, PureWindowsPath
 import re
-
+from dataclasses import dataclass
+from pathlib import Path, PureWindowsPath
 
 MANIFEST_PATH = Path(__file__).resolve().parents[1] / 'workflow.yaml'
 # The executable handlers require these stages and evidence dependencies.
@@ -32,6 +31,8 @@ _ACTION_REASONS = {
     'generate_or_record_exploration': '等待本页通过主审的正式候选图。',
     'present_exploration': '候选已通过审查，等待实际展示。',
     'await_direction_choice': '已展示当前候选，等待用户选择方案或沿用当前成图。',
+    'open_revision': '已有正式判退，按 revise 提供的轮次另开修订。',
+    'resolve_visual_blocker': '视觉问题未解，补充原因及新策略后再修。',
     'build_delivery': '等待当前版本的交付包。',
     'review_delivery': '交付包已组装，等待逐屏终审。',
     'submit_delivery': '当前交付包已终审，等待实际提交。',

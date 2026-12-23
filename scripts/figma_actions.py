@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Bind ImageGen art, editable Figma captures and the signed screen to one run."""
 import argparse
-from hashlib import sha256
 import json
-from pathlib import Path
 import re
 import sys
+from hashlib import sha256
+from pathlib import Path
 
-from shared import digest, expect, lock, read_json, safe_id, write_json
 from prototype_sources import check_inputs
+from shared import digest, expect, lock, read_json, safe_id, write_json
 
 LIBRARY = '05gUNwjkjMts6RdEfBaWs8'
 REVIEWS = ('visual_match', 'editability', 'source_verified')
@@ -31,6 +31,9 @@ def plan_hash(run):
         keys += ('constraint_sha256',)
     if 'constraint_schema' in run:
         keys += ('constraint_schema',)
+    if 'visual_schema' in run:
+        keys += ('visual_schema',)
+        keys += tuple(k for k in ('page_source', 'revision_sha256') if k in run)
     return fingerprint({k: run[k] for k in keys})
 
 
@@ -44,7 +47,7 @@ def target(config, *, optional=False):
     required(config, 'file_key', 'page_id')
     expect(re.fullmatch(r'[A-Za-z0-9_-]+', config['file_key']) and
            re.fullmatch(r'\d+:\d+', config['page_id']), '用实际 Figma 文件 key 和页面 ID 绑定目标')
-    expect(config['file_key'] != source, '制作文件和只读组件库必须分开')
+    expect(config['file_key'] not in (source, LIBRARY), '制作文件和只读组件库必须分开')
     return dict(result, file_key=config['file_key'], page_id=config['page_id'])
 
 
@@ -52,6 +55,14 @@ def hybrid(task, run):
     state = read_json(task / 'workflow.json')
     enabled = state.get('renderer') == 'hybrid' and run['kind'] != 'preview'
     expect(enabled == (run.get('renderer') == 'hybrid'), '任务和单屏的制作方式不一致')
+    if enabled:
+        expect(state.get('visual_schema') in (None, 1) and run.get('visual_schema') == state.get('visual_schema') and
+               bool(run.get('page_source')) == bool(state.get('page_revision_required')),
+               '本屏与任务的视觉审核或页面继承要求不符')
+        if run.get('page_source'):
+            from page_revision import source
+            expect(source(task, target(state['figma']), run['screen'], state=state) == run['page_source'],
+                   '上一版来源与本轮登记不符')
     if enabled and 'target' in run:
         expect(run['target'] == target(state.get('figma')), '本轮指定库或目标页面发生变化')
     return enabled
@@ -115,6 +126,9 @@ def intent(task, run_id, plan):
         images._main_only(task)
         run, constraints = _active(task, run_id)
         required(plan, 'image_sha256', 'highlights', 'relationships', 'adjustments')
+        if run.get('visual_schema'):
+            from visual_review import validate_intent
+            validate_intent(plan)
         checksum = run.get('constraint_sha256')
         expect(plan.get('constraint_sha256', checksum) == checksum, '设计意图与本轮冻结组件约束不一致')
         if constraints is not None:
@@ -147,6 +161,10 @@ def frame_script(task, run_id):
     plan = {**run['target'], 'run_id': run_id, 'copied_from': parent,
             'name': ' / '.join((run['page'], run['screen'], run_id)),
             'logical_size': run['design'].get('logical_size', [375, 812])}
+    if run.get('page_source'):
+        from page_revision import require_frame
+        plan['read_only'] = run['page_source'].get('read_only', False)
+        plan['existing_frame'] = require_frame(task, run['target'], run['screen'], read_only=plan['read_only'])
     if 'constraint_sha256' in run:
         plan['constraint_sha256'] = run['constraint_sha256']
     template = Path(__file__).with_name('figma_frame.js').read_text(encoding='utf-8')
@@ -175,6 +193,9 @@ def _verify_intent(task, run):
     plan = read_json(path)
     expect(plan['image_sha256'] == run.get('art', run)['sha256'], '设计意图原稿不匹配')
     expect(plan.get('constraint_sha256') == run.get('constraint_sha256'), '设计意图的组件约束摘要已变化')
+    if run.get('visual_schema'):
+        from visual_review import validate_intent
+        validate_intent(plan)
     for asset in plan['assets']:
         _check_file(Path(asset['path']), asset['sha256'])
     check_inputs(task, plan['assets'])
@@ -207,7 +228,10 @@ def _other_calls(task, run, identity):
             refs.update(_ref(item['export']['call_reference']) for item in lookup['selected'] if 'export' in item)
         for capture in older.get('captures', []):
             if older['id'] != run['id']:
-                expect((identity['file_key'], identity['frame_id']) !=
+                # A rejected art revision can stay in the registered Page copy. Never reuse a signed frame.
+                revising_copy = (run.get('page_source') and older.get('page_source') == run['page_source']
+                                 and older.get('status') == 'rejected' and run.get('revise'))
+                expect(revising_copy or (identity['file_key'], identity['frame_id']) !=
                        (capture['file_key'], capture['frame_id']), '禁止跨轮复用或覆盖画板')
             path = _folder(task, older) / capture['directory'] / 'figma-calls.json'
             refs.update(_references(read_json(path)['calls']))
@@ -218,7 +242,8 @@ def _check_calls(run, receipt, nodes, identity):
     expect(receipt.get('actor') == run['actor'] and receipt.get('run_id') == run['id'] and
            receipt.get('intent_sha256') == run['intent_sha256'], '执行者、设计意图或轮次不一致')
     calls = receipt.get('calls')
-    expect(isinstance(calls, list) and len(calls) >= 3, '需要制作、回读和导出的真实调用')
+    read_only = run.get('page_source', {}).get('read_only', False)
+    expect(isinstance(calls, list) and len(calls) >= (2 if read_only else 3), '需要本版真实制作及回读导出凭证')
     known = {n['id'] for n in nodes['nodes']} | {identity['frame_id']}
     retired = {}
     for item in receipt.get('removed_nodes', []):
@@ -248,13 +273,21 @@ def _check_calls(run, receipt, nodes, identity):
     for node, (created, removed) in retired.items():
         expect(0 <= provenance.get((node, created), -1) < provenance.get((node, removed), -1),
                '移除节点须提供同轮创建和删除的两次真实写入')
-    expect(writes and [c['operation'] for c in calls[-2:]] == ['read', 'export'],
+    if read_only:
+        expect(run.get('reused_art') and not writes and all(c['operation'] == 'read' for c in calls[:-1])
+               and receipt['output']['sha256'] == run['page_source']['sha256'],
+               '只读基准不得改动，须沿用原稿并保持旧版导出')
+    expect((writes or read_only) and [c['operation'] for c in calls[-2:]] == ['read', 'export'],
            '最后一次写入后必须重新回读并导出')
-    if not run.get('captures'):
+    if not run.get('captures') and not run.get('page_source'):
         expect(identity['frame_id'] in writes, '首次制作须记录新画板 ID')
     parent = run['context'].get('base_frame') if run['kind'] == 'state' else None
-    expect(receipt.get('copied_from') == parent and (run['kind'] != 'state' or parent),
-           '状态须从本页当前已审画板复制，并登记原画板版本')
+    if run.get('page_source'):
+        expect(receipt.get('page_source') == run['page_source'] and receipt.get('base_reference') == parent
+               and 'copied_from' not in receipt, '整页副本须登记原画板和当前基准，不得把副本谎报成新克隆')
+    else:
+        expect(receipt.get('copied_from') == parent and (run['kind'] != 'state' or parent),
+               '状态须从本页当前已审画板复制，并登记原画板版本')
     refs = _references(calls)
     expect(len(refs) == len(set(refs)), '同一调用不能重复登记')
     return refs
@@ -287,8 +320,25 @@ def _audit_capture(run, snapshot, output, constraints):
     if constraints is None:
         result = audit(*args)
     else:
-        result = audit(*args, constraints=constraints, design=design)
+        options = {'strict': True} if run.get('visual_schema') == 1 else {}
+        result = audit(*args, constraints=constraints, design=design, **options)
         result['constraint_sha256'] = run['constraint_sha256']
+        if run.get('visual_schema') and result['passed']:
+            # Flag possible extra operating instructions without automatically deleting
+            # business, teaching or risk information required by the approved brief.
+            from figma_audit import _nodes
+            rows, _, visible = _nodes(snapshot)
+            approved = ''.join(''.join(s.split()) for s in run['context']['copy'])
+            for row in rows:
+                if row['type'] != 'TEXT' or not visible[row['id']]:
+                    continue
+                text = ''.join(row.get('text', '').split())
+                if text and text not in approved and re.search(
+                    r'点击|点按|轻触|按住|长按|滑动|滑查看更多|点此|触摸|双击|拖动|下方按钮|上方按钮', text
+                ):
+                    result['manual_checks']['copy:' + row['id']] = (
+                        f"{row['id']} 出现清单外的操作文字「{text[:60]}」。核对需求依据。"
+                        "重复按钮含义或解释显然操作的文字应删除后重新导出。")
         checks = result.get('manual_checks')
         expect(isinstance(checks, dict) and all(
             isinstance(check_id, str) and check_id.strip()
@@ -322,6 +372,13 @@ def capture(task, run_id, receipt):
             if records[-1]['receipt_sha256'] == fingerprint(receipt):
                 previous = records[-1]
                 return dict(previous, audit=read_json(root / previous['directory'] / 'component-audit.json'))
+        if run.get('page_source'):
+            from page_revision import require_frame
+            require_frame(task, run['target'], run['screen'], identity['frame_id'],
+                          read_only=run['page_source']['read_only'])
+        if run.get('visual_schema'):
+            from visual_review import check_repair
+            check_repair(task, run, receipt)
         if run['kind'] == 'state' and not records:
             run['parent_recheck'] = require_parent_check(task, run)
         snapshot = receipt['snapshot']
@@ -337,7 +394,7 @@ def capture(task, run_id, receipt):
         protected.update(Path(item['path']).resolve() for item in run['inputs'])
         expect(task / 'runs' not in source.parents and source not in protected, '画板须独立导出，不能覆盖原稿或输入')
         expect(output['sha256'] != run.get('art', run)['sha256'], '禁止拿同一份 ImageGen 原稿冒充可编辑画板导出')
-        name = 'figma-%03d' % (len(records) + 1)
+        name = f'figma-{len(records) + 1:03d}'
         directory = root / name
         expect(not directory.is_symlink(), '版本目录不能重定向')
         directory.mkdir(exist_ok=True)
@@ -368,6 +425,8 @@ def capture(task, run_id, receipt):
 
 def verify(task, run):
     constraints = load_constraints(task, run)
+    if run.get('visual_schema'):
+        expect(constraints, 'V1.2 正式轮次必须有已冻结的组件约束')
     if 'intent_sha256' in run:
         _verify_intent(task, run)
     if not run.get('captures'):
@@ -376,7 +435,7 @@ def verify(task, run):
         return constraints, None
     expect('intent_sha256' in run and 'art' in run, '设计意图或原稿缺失')
     for i, record in enumerate(run['captures'], 1):
-        expect(record['directory'] == 'figma-%03d' % i and record['run_id'] == run['id'],
+        expect(record['directory'] == f'figma-{i:03d}' and record['run_id'] == run['id'],
                '画板轮次或顺序不一致')
         directory = _folder(task, run) / record['directory']
         expect(not directory.is_symlink() and set(record['files']) ==
@@ -392,6 +451,13 @@ def verify(task, run):
                record['passed'] is result['passed'] and
                record['image_sha256'] == record['files']['figma.png'] == calls['output']['sha256'],
                '画板回执、检查结果或导出图已变动')
+        if run.get('visual_schema'):
+            from visual_review import check_repair
+            check_repair(task, dict(run, captures=run['captures'][:i-1]), calls)
+            if run.get('page_source'):
+                from page_revision import require_frame
+                require_frame(task, run['target'], run['screen'], record['frame_id'],
+                              read_only=run['page_source']['read_only'])
         if constraints is not None:
             from image_actions import _png
             expect(_png((directory / 'figma.png').read_bytes()) == calls['output']['size'],
@@ -411,6 +477,9 @@ def verify(task, run):
                                     run['status'] == 'finished' and 'review' in run):
         expect(run.get('review') and assess(run, run['review'], constraint_audit=result),
                '已审轮次缺少通过的组件约束复核')
+    if run.get('visual_schema'):
+        import visual_review
+        visual_review.verify(task, run)
     return constraints, result if constraints is not None else None
 
 
@@ -533,6 +602,12 @@ def verify_delivery(task, certificate, report):
     state = read_json(task / 'workflow.json')
     if state.get('renderer') != 'hybrid':
         return
+    if state.get('visual_schema'):
+        if state.get('page_revision_required'):
+            from page_revision import verify_delivery
+            verify_delivery(task, certificate, report, state=state)
+        from visual_review import verify_final
+        verify_final(task, state, certificate, report)
     checks = report.get('figma_checks')
     expect(isinstance(checks, dict) and set(checks) == {r['screen'] for r in certificate['screens']},
            '终审需要每屏最新 Figma 回读 ID')
@@ -563,6 +638,9 @@ def bind(task, file_key, page_id):
         expect(state.get('renderer') == 'hybrid', '只绑定混合任务')
         config = target(dict(state['figma'], file_key=file_key, page_id=page_id))
         expect('file_key' not in state['figma'] or config == state['figma'], '已绑定的制作文件和页面不可静默替换')
+        if state.get('page_revision_required'):
+            from page_revision import require_target
+            require_target(task, config, state=state)
         state['figma'] = config
         workflow._save(task, state)
         return config

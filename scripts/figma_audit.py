@@ -1,13 +1,12 @@
 """Check the recorded Figma structure for a hybrid screen."""
 import argparse
-from collections import Counter
 import json
+import sys
+from collections import Counter
 from math import isclose, isfinite
 from pathlib import Path
-import sys
 
 from shared import expect, read_json
-
 
 BUTTON_FAMILY = "03 Control 控制类/Button 按钮"
 BUTTON_HEIGHTS = {"large": 48, "medium": 40, "small": 32}
@@ -274,7 +273,7 @@ def _check_design_tokens(specifications, instance_text, warnings, checks):
         _check_text_bindings(item, expected, node, ranges, warnings, checks)
 
 
-def audit(snapshot, selected, expected=None, *, constraints=None, design=None):
+def audit(snapshot, selected, expected=None, *, constraints=None, design=None, strict=False):
     """Check the saved readback without mutating or claiming a fresh live read."""
     issues, warnings, checks, manual = [], [], [], {}
     counts = Counter()
@@ -288,6 +287,17 @@ def audit(snapshot, selected, expected=None, *, constraints=None, design=None):
         expect(all(_number(snapshot.get(k)) and snapshot[k] > 0 for k in ("width", "height")),
                "Figma 读回缺少有效画板尺寸")
         rows, registered, visible = _nodes(snapshot)
+        protection = None
+        if strict:
+            from component_protection import ComponentProtection
+
+            expect(isinstance(constraints, dict) and constraints.get("components"),
+                   "新版正式画板缺少冻结的组件约束")
+            protection = ComponentProtection(snapshot, registered, visible, issues, checks, manual)
+            # A hidden or off-canvas definition is still a master, not editable screen content.
+            for node in [*rows, *snapshot.get("outer_transforms", [])]:
+                if node.get("type") in ("COMPONENT", "COMPONENT_SET"):
+                    issues.append(f"{node['id']} 主组件或组件集不得进入正式画板的修改范围")
         specifications, required = _selection(selected)
         targets = _placement_obligations(expected, specifications, required)
         coverage["instance_expectations"] = sum(required.values())
@@ -309,16 +319,15 @@ def audit(snapshot, selected, expected=None, *, constraints=None, design=None):
             _warn_layout(node, snapshot, warnings)
             if node.get("bound_variables"):
                 coverage["nodes_with_bindings"] += 1
-            if kind == "TEXT":
-                if _check_text(node, issues):
-                    coverage["text_nodes"] += 1
-                    if nearest in instance_text:
-                        instance_text[nearest][1].append(node)
-                    ranges = node.get("text_ranges")
-                    if node.get("text_style_id") or (isinstance(ranges, list) and any(
-                        isinstance(part, dict) and part.get("textStyleId") for part in ranges
-                    )):
-                        coverage["styled_text_nodes"] += 1
+            if kind == "TEXT" and _check_text(node, issues):
+                coverage["text_nodes"] += 1
+                if nearest in instance_text:
+                    instance_text[nearest][1].append(node)
+                ranges = node.get("text_ranges")
+                if node.get("text_style_id") or (isinstance(ranges, list) and any(
+                    isinstance(part, dict) and part.get("textStyleId") for part in ranges
+                )):
+                    coverage["styled_text_nodes"] += 1
             if kind in EDITABLE_NODES and not node.get("has_image"):
                 coverage["editable_nodes"] += 1
             if kind != "INSTANCE":
@@ -329,14 +338,18 @@ def audit(snapshot, selected, expected=None, *, constraints=None, design=None):
                 continue
             coverage["instances"] += 1
             instance_text[node_id] = (main_key, [])
+            if protection and main_key in constraints["components"]:
+                protection.geometry(node)
             selected_item = specifications.get(main_key)
             actual_variant = _variant(node.get("variant"))
             if selected_item:
                 intended_variant = _variant(selected_item["variant"])
                 if actual_variant != intended_variant:
                     issues.append(f"{node_id} 实际变体 {node['variant']} 与当轮所选 {selected_item['variant']} 不同")
-                else:
+                elif not protection or protection.eligible(node):
                     counts[main_key] += 1
+                    if protection and selected_item.get("use", "instance") == "instance":
+                        protection.placement(node, main_key)
                 _check_button(node, intended_variant, selected_item["family"], checks, issues)
             else:
                 # An inherited button can sit inside a selected list, dialog or sheet.
@@ -349,12 +362,15 @@ def audit(snapshot, selected, expected=None, *, constraints=None, design=None):
                               f"实际有 {counts[key]} 个匹配 key {key}")
         for node_id, key in targets.items():
             row = registered.get(node_id, {})
-            if not (visible.get(node_id) and row.get("type") == "INSTANCE" and row.get("main_key") == key):
+            if not (visible.get(node_id) and row.get("type") == "INSTANCE" and row.get("main_key") == key
+                    and (not protection or protection.eligible(row))):
                 issues.append(f"{node_id} 须保留选件 {key} 的真实可见实例")
+        if protection:
+            protection.review_plan(specifications, required, targets)
         if constraints is not None:
             from component_geometry import audit_contract
             audit_contract(snapshot, registered, visible, constraints, design or {},
-                           issues, warnings, checks, manual)
+                           issues, warnings, checks, manual, strict=strict)
         else:
             _check_design_tokens(specifications, instance_text, warnings, checks)
         if not sum(coverage[k] for k in ("editable_nodes", "text_nodes", "instances")):
@@ -394,7 +410,7 @@ def main(argv=None):
                 contract = component_contract.compile_selected(selected) if lookup.get("result", {}).get("provider") == "figma-mcp" and run.get("status") in (None, "prepared") else None
                 design = {}
             result = audit(read_json(args.snapshot), selected, design.get("expected_instances"),
-                           constraints=contract, design=design)
+                           constraints=contract, design=design, strict=run.get("visual_schema") == 1)
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if result.get("passed", True) else 1
     except (OSError, ValueError) as error:
