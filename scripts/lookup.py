@@ -314,8 +314,10 @@ def main(argv=None):
             directory, run = _run(task, args.run_id, prepared=True)
             library_key = figma_lookup.library_key(task)
             if args.action == "figma-design-system":
+                from component_contract import compile_selected, preview
                 expect(library_key, "仅混合任务使用实时 Figma 组件查询")
                 record = figma_lookup.register(directory, run, library_key, read_json(args.receipt), root=args.root)
+                record["constraint_basis"] = preview(compile_selected(record["selected"]), record["selected"])
                 record["receipt_sha256"] = _integrity(record)
                 category = "design-system"
             else:

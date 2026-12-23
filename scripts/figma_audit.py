@@ -3,13 +3,14 @@ import argparse
 from collections import Counter
 import json
 from math import isclose, isfinite
+from pathlib import Path
 import sys
 
 from shared import expect, read_json
 
 
 BUTTON_FAMILY = "03 Control 控制类/Button 按钮"
-BUTTON_HEIGHTS = {"large": 48}
+BUTTON_HEIGHTS = {"large": 48, "medium": 40, "small": 32}
 EDITABLE_NODES = {"RECTANGLE", "ELLIPSE", "VECTOR", "LINE", "POLYGON", "STAR", "BOOLEAN_OPERATION"}
 PAGE_FIELDS = {"offset", "total", "next_offset"}
 IDENTITY_FIELDS = ("file_key", "page_id", "frame_id", "width", "height")
@@ -168,7 +169,7 @@ def _check_button(node, variant, family, checks, issues):
         "actual": node["height"], "scale_factor": scale, "passed": passed,
     })
     if not passed:
-        issues.append(f"{node['id']} 大号按钮须保持高度 {expected} 且实例缩放为 1，"
+        issues.append(f"{node['id']} {size} 按钮须保持高度 {expected} 且实例缩放为 1，"
                       f"实测高度 {node['height']}，缩放 {scale}")
 
 
@@ -273,9 +274,9 @@ def _check_design_tokens(specifications, instance_text, warnings, checks):
         _check_text_bindings(item, expected, node, ranges, warnings, checks)
 
 
-def audit(snapshot, selected, expected=None):
+def audit(snapshot, selected, expected=None, *, constraints=None, design=None):
     """Check the saved readback without mutating or claiming a fresh live read."""
-    issues, warnings, checks = [], [], []
+    issues, warnings, checks, manual = [], [], [], {}
     counts = Counter()
     coverage = {"editable_nodes": 0, "text_nodes": 0, "styled_text_nodes": 0, "nodes_with_bindings": 0,
                 "instances": 0, "instance_expectations": 0}
@@ -350,14 +351,19 @@ def audit(snapshot, selected, expected=None):
             row = registered.get(node_id, {})
             if not (visible.get(node_id) and row.get("type") == "INSTANCE" and row.get("main_key") == key):
                 issues.append(f"{node_id} 须保留选件 {key} 的真实可见实例")
-        _check_design_tokens(specifications, instance_text, warnings, checks)
+        if constraints is not None:
+            from component_geometry import audit_contract
+            audit_contract(snapshot, registered, visible, constraints, design or {},
+                           issues, warnings, checks, manual)
+        else:
+            _check_design_tokens(specifications, instance_text, warnings, checks)
         if not sum(coverage[k] for k in ("editable_nodes", "text_nodes", "instances")):
             issues.append("画板缺少实际可见的原生文字、结构或组件实例")
-    except ValueError as error:
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError, ArithmeticError) as error:
         issues.append(str(error))
 
     return {"passed": not issues, "issues": issues, "warnings": warnings, "checks": checks,
-            "coverage": coverage, "instances_by_key": dict(counts)}
+            "coverage": coverage, "instances_by_key": dict(counts), "manual_checks": manual}
 
 
 def main(argv=None):
@@ -373,7 +379,22 @@ def main(argv=None):
         if args.command == "merge":
             result = merge_pages([read_json(path) for path in args.pages])
         else:
-            result = audit(read_json(args.snapshot), read_json(args.lookup).get("selected"))
+            import component_contract
+            folder = Path(args.lookup).resolve().parent
+            lookup = read_json(args.lookup)
+            selected = lookup.get("selected")
+            run = read_json(folder / "run.json") if (folder / "run.json").is_file() else {}
+            if "constraint_sha256" in run or (folder/component_contract.FILENAME).exists():
+                from figma_actions import load_constraints, plan_hash
+                expect(run.get("plan_sha256") == plan_hash(run) and run["lookup"]["design_system"] == selected,
+                       "当前查库与制作计划不一致")
+                contract = load_constraints(folder.parent.parent, run)
+                design = run["design"]
+            else:
+                contract = component_contract.compile_selected(selected) if lookup.get("result", {}).get("provider") == "figma-mcp" and run.get("status") in (None, "prepared") else None
+                design = {}
+            result = audit(read_json(args.snapshot), selected, design.get("expected_instances"),
+                           constraints=contract, design=design)
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         return 0 if result.get("passed", True) else 1
     except (OSError, ValueError) as error:

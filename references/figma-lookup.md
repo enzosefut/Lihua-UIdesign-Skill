@@ -36,7 +36,7 @@ python3 -B ../lihua-design-system/scripts/lihua_catalog.py find 'Button 按钮' 
 python3 -B scripts/lookup.py figma-design-system "$TASK" "$RUN" --receipt "$TASK/本轮Figma查询.json"
 ```
 
-默认从配套设计系统解析本地切图。指定同一源库的其他完整快照时附加 `--root /绝对路径`。不要手填 `local_reference`。登记后在本轮 `ds.json` 核对查询、用途、逻辑尺寸、快照日期、来源路径和文件摘要。脚本将选图原样归档到 `component-references/`。准备期可重新登记完整清单。完成本轮 App 图库查询和选图后，使用 `start` 给出的有序原图路径作为实际 ImageGen 输入。
+默认从配套设计系统解析本地切图。指定同一源库的其他完整快照时附加 `--root /绝对路径`。不要手填 `local_reference`。登记后在本轮 `ds.json` 核对查询、用途、逻辑尺寸、快照日期、来源路径和文件摘要。脚本将选图原样归档到 `component-references/`。`ds.json` 的 `constraint_basis` 同时返回固定属性、条件、规则编号和来源摘要。按[组件约束](component-constraints.md)核对本轮允许变化的字段。准备期可重新登记完整清单。完成本轮 App 图库查询和选图后，使用 `start` 给出的有序原图路径作为实际 ImageGen 输入。
 
 ## 缺图或源库已变更
 

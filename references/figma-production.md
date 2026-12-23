@@ -14,6 +14,8 @@ python3 scripts/figma_actions.py bind "$TASK" "$FILE_KEY" "$PAGE_ID"
 
 ## 实看原稿并记录设计意图
 
+先按[本轮约束](component-constraints.md)查看选件摘要。主代理和派修代理使用同一快照，实际改动限本版计划。登记 `intent` 时自动写入已冻结的 `constraint_sha256`，不得另指定一套规则。
+
 `finish` 归档 ImageGen 原图。先查原稿是否能解决本屏任务、是否符合原型隔离与保护项。主代理判断构图不可用时，用五项真实观察、问题及 `reject_art: true` 执行原有 `review` 判退，该记录只能失败。可修正的组件尺寸偏差写入调整项。用本轮当前选图哈希，获准的尺寸处理须已完成。意图须在第一次 Figma 写入前冻结。
 
 ```json
@@ -92,7 +94,7 @@ python3 scripts/figma_actions.py capture "$TASK" "$RUN" "$TASK/capture.json"
 }
 ```
 
-视觉损失、来源不可核实、组件硬约束失败均不可通过。判退时记录具体问题。签审结果不可覆盖。状态、基准正式返修的两类实际制作操作均交子代理，本轮收件、意图和复审仍由主代理完成。候选及其修订由主代理负责。
+对最后一版 `component-audit.json` 中的 `manual_checks` 逐项给出[实际观察](component-constraints.md#落地与复核)，把 `constraint_review` 合并到上面的报告。缺项、仅写通过或改用另一版本均不可签审。视觉损失、来源不可核实、组件硬约束失败均不可通过。判退时记录具体问题。签审结果不可覆盖。状态、基准正式返修的两类实际制作操作均交子代理，本轮收件、意图和复审仍由主代理完成。候选及其修订由主代理负责。
 
 ## 展示、复用与终审回读
 

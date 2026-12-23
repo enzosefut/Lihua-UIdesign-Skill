@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### 2026-12-23 · 组件约束进入 V1.1 制作和签审
+
+- 使用[已确认的 14 条规则](../lihua-design-system/constraints.md)和本轮真实组件。按[逐屏约束流程](references/component-constraints.md)读取固定属性、可调整范围及父组件已有覆盖。选图时返回规则摘要，正式生图前核实实例计划和适用条件，按轮冻结。保留原有五阶段、十项动作、双查询、方向示意隔离、许可、反馈、返修与交付。
+- 按真实组件 key、变体及所在槽位检查尺寸、缩放、布局、文字区段、样式与变量。条件调整按变体或指定实例定位。结构违规阻断，内容、裁切和业务状态由主代理在原签审里逐项记录。画板纠偏保留原记录，复用与交付时按当轮快照复算。已开始的旧轮次兼容旧证据。
+- 涉及 `SKILL.md`、`V1.1-技能改造方案.md`、`references/{component-constraints,delivery,figma-audit,figma-lookup,figma-production,image-actions}.md`、`scripts/{component_contract,component_geometry,component_checks,lookup,image_actions,figma_actions,figma_audit,stage_checks,delivery}.py` 和 `scripts/{figma_lookup,figma_audit}.js`。本批依赖配套梨花设计系统的规则、推导脚本及嵌套来源数据。
+- 原有 70 项和仓库外 116 项检查通过。按实际源库只读数据检查 6 个代表性组件，400 个变体的节点树在仓库外模拟回读，含可见占位图标的 31 个示例均被拦截，其他 369 个结构检查通过。旧的仅含外框的本地模拟样本缺少必要证据，已用完整回读结构复测，保留缺项拦截用例。实际制作写入、跨文件实例适配和整屏生图未在本次维护中运行。
+
 ### 2026-12-23 · 接入指定梨花组件库和全量本地切图
 
 - 新任务默认使用[梨花组件库](https://www.figma.com/design/05gUNwjkjMts6RdEfBaWs8/?node-id=0-1)。每轮用 MCP 核对实际变体、尺寸和文字槽，优先选用由用户定期更新的同源本地切图，减少重复导出。独立保留当轮 App 图库检索、实看、输入顺序、角色、签审和反馈流程。

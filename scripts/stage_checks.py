@@ -60,13 +60,17 @@ def _image_evidence(task, state, stage, pages, screen):
             context = workflow.authorize(task, kind, item["page"], item["screen"])
             if context != item["context"]:
                 continue
-            image_actions._verify_inputs(task, item)
-            if item["status"] == "finished":
+            if item["status"] == "started":
+                image_actions._verify_inputs(task, item)
+            else:
                 image_actions.verify_run(task, item)
         else:
             continue
-        runs[item["id"]] = {"screen": item["screen"], "status": item["status"],
-                            "record": digest(task / "runs" / item["id"] / "run.json")}
+        evidence = {"screen": item["screen"], "status": item["status"],
+                    "record": digest(task / "runs" / item["id"] / "run.json")}
+        if "constraint_sha256" in item:
+            evidence["constraint_sha256"] = item["constraint_sha256"]
+        runs[item["id"]] = evidence
     expect(runs, "缺少已核对输入的本轮正式调用。先按本屏完成两次查询、逐屏设计及 start。")
     if kind != "candidate":
         missing = planned - {item["screen"] for item in runs.values()}

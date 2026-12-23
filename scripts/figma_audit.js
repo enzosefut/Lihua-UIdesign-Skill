@@ -138,6 +138,12 @@ async function capture({ node, parentId }) {
     ...properties(node, layoutFields),
   }
   record.has_image = hasImage(node)
+  // Source suffixes are only comparable within the matched ancestor instance.
+  // A previously signed capture can request its original field set for replay.
+  if (!target.legacy) {
+    record.source_node_id = node.id.split(";").pop()
+    record.detached = Boolean("detachedInfo" in node && node.detachedInfo)
+  }
   record.bound_variables = record.boundVariables ?? {}
   delete record.boundVariables
 
@@ -165,6 +171,8 @@ async function capture({ node, parentId }) {
     record.main_family = main?.parent?.type === "COMPONENT_SET" ? main.parent.name : null
     record.family_key = main?.parent?.type === "COMPONENT_SET" ? main.parent.key : null
     record.variant = main?.name ?? null
+    if (!target.legacy) record.main_family_id = main?.parent?.type === "COMPONENT_SET"
+      ? main.parent.id : main?.id ?? null
     record.scale_factor = node.scaleFactor
     record.component_properties = node.componentProperties
     record.overrides = node.overrides

@@ -4,6 +4,8 @@
 
 ## 开始调用
 
+正式轮次先看[组件约束与计划字段](component-constraints.md)，在原逐屏计划按需列出允许的 `component_adjustments` 和真实 `viewport_size`。核对 `start` 返回的 `constraint_sha256`、提示词与本轮图片。不得改动冻结文件或用旧查询替代。
+
 V1.1 正式轮次在 `start` 前[绑定已授权的目标](figma-production.md#核对目标)，在 `finish` 后按[制作与回读](figma-production.md)完成同轮 Figma 画板，再签审。仅选前示意和旧任务直接审 ImageGen 成图。计划可以另填 `logical_size` 指定 Figma 逻辑尺寸，默认 `[375,812]`。多次使用同一变体时填 `expected_instances`，例如 `[{"key":"实际变体key","count":3}]`，按本轮真实计划核实数量。
 
 用页号和屏号开启实际制作的轮次。需要用户许可的状态或方案探索，先登记对应决定。示例中 `TASK` 是包含 `workflow.json` 的绝对目录，`SCRIPTS` 是本技能 `scripts/` 目录的绝对路径。

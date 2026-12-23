@@ -17,6 +17,7 @@ const fields = [
   "bottomRightRadius", "fills", "strokes", "strokeWeight", "opacity", "effects",
   "fillStyleId", "strokeStyleId", "effectStyleId", "boundVariables",
   "componentPropertyReferences",
+  "clipsContent", "overflowDirection", "maxLines", "textTruncation", "textAutoResize",
 ];
 const textFields = [
   "fontName", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textStyleId",
@@ -53,6 +54,7 @@ async function describe(node, textSlots, path = [], parentVisible = true) {
   if (node.type === "INSTANCE") {
     const source = await node.getMainComponentAsync();
     row.main_component = source ? {id: source.id, key: source.key, name: source.name} : null;
+    row.scale_factor = node.scaleFactor;
     row.properties = node.componentProperties;
   }
   const ids = new Set();

@@ -36,7 +36,7 @@ def read_selected(task, items):
                f"{run_id}: 当前图与已审版本不一致")
         expect(Path(run["image"]).resolve() == path.resolve(), f"{run_id}: 原图路径不一致")
         evidence = {key: run[key] for key in ("kind", "inputs", "design", "review", "lookup") if key in run}
-        for key in ("context", "call", "size", "revise", "processing", "processing_history"):
+        for key in ("context", "call", "size", "revise", "processing", "processing_history", "constraint_sha256"):
             if key in run:
                 evidence[key] = run[key]
         if run.get("captures"):

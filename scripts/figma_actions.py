@@ -27,6 +27,10 @@ def fingerprint(value):
 def plan_hash(run):
     keys = ('id', 'kind', 'page', 'screen', 'actor', 'revise', 'target', 'context',
             'design', 'inputs', 'lookup_receipts', 'imagegen_args', 'started_at')
+    if 'constraint_sha256' in run:
+        keys += ('constraint_sha256',)
+    if 'constraint_schema' in run:
+        keys += ('constraint_schema',)
     return fingerprint({k: run[k] for k in keys})
 
 
@@ -76,16 +80,32 @@ def _folder(task, run):
     return _directory(task, run['id'])
 
 
+def load_constraints(task, run):
+    """Read the frozen rules, retaining compatibility with rounds started before this upgrade."""
+    if 'constraint_sha256' not in run:
+        path = _folder(task, run) / 'component-constraints.json'
+        expect('constraint_schema' not in run and not path.exists() and not path.is_symlink(),
+               '本轮有组件约束要求但缺少绑定摘要')
+        return None
+    expect(run.get('constraint_schema') == 1, '本轮组件约束格式不匹配')
+    required(run, 'constraint_sha256')
+    expect(re.fullmatch(r'[a-f0-9]{64}', run['constraint_sha256']), '组件约束摘要格式无效')
+    from component_contract import load
+    constraints = load(task, run)
+    expect(isinstance(constraints, dict) and constraints, '缺少本轮组件约束证据')
+    return constraints
+
+
 def _active(task, run_id):
     import image_actions as images
     import workflow
     run = images._load(task, run_id)
     expect(hybrid(task, run) and run['status'] == 'finished' and 'review' not in run,
            '仅可制作本轮已收原稿、尚未签审的正式画板')
-    images.verify_run(task, run)
+    constraints, _ = images.verify_run(task, run)
     expect(workflow.authorize(task, run['kind'], run['page'], run['screen']) == run['context'],
            '制作范围、基准或许可已变化，重新开轮')
-    return run
+    return run, constraints
 
 
 def intent(task, run_id, plan):
@@ -93,8 +113,12 @@ def intent(task, run_id, plan):
     import image_actions as images
     with lock(task):
         images._main_only(task)
-        run = _active(task, run_id)
+        run, constraints = _active(task, run_id)
         required(plan, 'image_sha256', 'highlights', 'relationships', 'adjustments')
+        checksum = run.get('constraint_sha256')
+        expect(plan.get('constraint_sha256', checksum) == checksum, '设计意图与本轮冻结组件约束不一致')
+        if constraints is not None:
+            plan = {**plan, 'constraint_sha256': checksum}
         expect(plan['image_sha256'] == run.get('art', run)['sha256'], '设计意图须对应本轮实看的原稿')
         expected = run['design'].get('expected_instances')
         if expected is not None:
@@ -114,7 +138,7 @@ def intent(task, run_id, plan):
 
 def frame_script(task, run_id):
     """Prepare one native Frame or one clone. Execution stays with the authorized MCP agent."""
-    run = _active(task, run_id)
+    run, _ = _active(task, run_id)
     expect(run.get('intent_sha256') and not run.get('captures'), '先冻结设计意图；已有画板请在原版本继续')
     parent = run['context'].get('base_frame') if run['kind'] == 'state' else None
     if run['kind'] == 'state':
@@ -123,6 +147,8 @@ def frame_script(task, run_id):
     plan = {**run['target'], 'run_id': run_id, 'copied_from': parent,
             'name': ' / '.join((run['page'], run['screen'], run_id)),
             'logical_size': run['design'].get('logical_size', [375, 812])}
+    if 'constraint_sha256' in run:
+        plan['constraint_sha256'] = run['constraint_sha256']
     template = Path(__file__).with_name('figma_frame.js').read_text(encoding='utf-8')
     return template.replace('const plan = null', 'const plan = ' + json.dumps(plan, ensure_ascii=False), 1)
 
@@ -148,6 +174,7 @@ def _verify_intent(task, run):
     _check_file(path, run['intent_sha256'])
     plan = read_json(path)
     expect(plan['image_sha256'] == run.get('art', run)['sha256'], '设计意图原稿不匹配')
+    expect(plan.get('constraint_sha256') == run.get('constraint_sha256'), '设计意图的组件约束摘要已变化')
     for asset in plan['assets']:
         _check_file(Path(asset['path']), asset['sha256'])
     check_inputs(task, plan['assets'])
@@ -252,12 +279,40 @@ def _png_data(output, archived=None):
     return data
 
 
+def _audit_capture(run, snapshot, output, constraints):
+    from figma_audit import audit
+
+    design = run['design']
+    args = (snapshot, run['lookup']['design_system'], design.get('expected_instances'))
+    if constraints is None:
+        result = audit(*args)
+    else:
+        result = audit(*args, constraints=constraints, design=design)
+        result['constraint_sha256'] = run['constraint_sha256']
+        checks = result.get('manual_checks')
+        expect(isinstance(checks, dict) and all(
+            isinstance(check_id, str) and check_id.strip()
+            and isinstance(description, str) and description.strip()
+            for check_id, description in checks.items()
+        ), '缺少本版需要逐条复核的组件约束清单')
+    expected = design.get('logical_size', [375, 812])
+    if [snapshot['width'], snapshot['height']] != expected:
+        result['issues'].append('画板逻辑尺寸与本轮计划不符')
+    w, h = output['size']
+    if abs(w * expected[1] - h * expected[0]) > max(expected) / 2:
+        result['issues'].append('导出图比例与目标画板不一致')
+    if design.get('required_size', [w, h]) != [w, h]:
+        result['issues'].append('导出像素不符合本轮 required_size')
+    if result['issues']:
+        result['passed'] = False
+    return result
+
+
 def capture(task, run_id, receipt):
     """Archive every attempt, including failed audits. Never replace raw.png."""
     import image_actions as images
-    from figma_audit import audit
     with lock(task):
-        run = _active(task, run_id)
+        run, constraints = _active(task, run_id)
         expect(run.get('intent_sha256'), '先实看 ImageGen 原稿并登记设计意图')
         identity = _identity(run, receipt)
         root = _folder(task, run)
@@ -265,7 +320,8 @@ def capture(task, run_id, receipt):
         if records:
             expect(_identity(run, records[-1]) == identity, '同轮纠偏必须使用同一工作画板')
             if records[-1]['receipt_sha256'] == fingerprint(receipt):
-                return records[-1]
+                previous = records[-1]
+                return dict(previous, audit=read_json(root / previous['directory'] / 'component-audit.json'))
         if run['kind'] == 'state' and not records:
             run['parent_recheck'] = require_parent_check(task, run)
         snapshot = receipt['snapshot']
@@ -289,17 +345,7 @@ def capture(task, run_id, receipt):
         data = _png_data(output, png)
         check_inputs(task, [output])
         images._reject_previews(task, [output])
-        result = audit(snapshot, run['lookup']['design_system'], run['design'].get('expected_instances'))
-        expected = run['design'].get('logical_size', [375, 812])
-        if [snapshot['width'], snapshot['height']] != expected:
-            result['issues'].append('画板逻辑尺寸与本轮计划不符')
-        w, h = output['size']
-        if abs(w * expected[1] - h * expected[0]) > max(expected) / 2:
-            result['issues'].append('导出图比例与目标画板不一致')
-        if run['design'].get('required_size', [w, h]) != [w, h]:
-            result['issues'].append('导出像素不符合本轮 required_size')
-        if result['issues']:
-            result['passed'] = False
+        result = _audit_capture(run, snapshot, output, constraints)
         images._archive(png, data, output['sha256'])
         files = {'figma.png': output['sha256']}
         for filename, obj in [('figma-nodes.json', snapshot), ('component-audit.json', result),
@@ -310,6 +356,8 @@ def capture(task, run_id, receipt):
                    'directory': name, 'files': files, 'passed': result['passed'],
                    'url': 'https://www.figma.com/design/{}/?node-id={}'.format(
                        identity['file_key'], identity['frame_id'].replace(':', '-'))}
+        if constraints is not None:
+            version['constraint_sha256'] = run['constraint_sha256']
         records.append(version)
         if 'art' not in run:
             run['art'] = {key: run[key] for key in ('image', 'sha256', 'size')}
@@ -319,11 +367,13 @@ def capture(task, run_id, receipt):
 
 
 def verify(task, run):
+    constraints = load_constraints(task, run)
     if 'intent_sha256' in run:
         _verify_intent(task, run)
     if not run.get('captures'):
         expect('art' not in run, '缺少画板记录')
-        return
+        expect(constraints is None or run['status'] != 'accepted', '已审轮次缺少通过组件约束的画板')
+        return constraints, None
     expect('intent_sha256' in run and 'art' in run, '设计意图或原稿缺失')
     for i, record in enumerate(run['captures'], 1):
         expect(record['directory'] == 'figma-%03d' % i and record['run_id'] == run['id'],
@@ -335,11 +385,19 @@ def verify(task, run):
             _check_file(directory / name, checksum)
         nodes = read_json(directory / 'figma-nodes.json')
         calls = read_json(directory / 'figma-calls.json')
+        result = read_json(directory / 'component-audit.json')
         expect(record['structure_sha256'] == _snapshot(nodes, _identity(run, record)) and
                record['receipt_sha256'] == fingerprint(dict(calls, snapshot=nodes)) and
-               record['passed'] is read_json(directory / 'component-audit.json')['passed'] and
+               record.get('constraint_sha256') == run.get('constraint_sha256') and
+               record['passed'] is result['passed'] and
                record['image_sha256'] == record['files']['figma.png'] == calls['output']['sha256'],
                '画板回执、检查结果或导出图已变动')
+        if constraints is not None:
+            from image_actions import _png
+            expect(_png((directory / 'figma.png').read_bytes()) == calls['output']['size'],
+                   '归档 PNG 像素尺寸与本版画板回执不符')
+            expect(_audit_capture(run, nodes, calls['output'], constraints) == result,
+                   '本版画板的组件约束审计与实际节点复算结果不符')
     expect(run['image'] == str(directory / 'figma.png') and run['sha256'] == record['image_sha256'] and
            run['size'] == calls['output']['size'], '正式图必须是当前画板的同版导出')
     if run['kind'] == 'state':
@@ -349,9 +407,14 @@ def verify(task, run):
                '状态引用的基准回读证据缺失或已变化')
     if run.get('review'):
         expect(run['review']['figma_receipt_sha256'] == record['receipt_sha256'], '画板与签审版本不一致')
+    if constraints is not None and (run['status'] == 'accepted' or
+                                    run['status'] == 'finished' and 'review' in run):
+        expect(run.get('review') and assess(run, run['review'], constraint_audit=result),
+               '已审轮次缺少通过的组件约束复核')
+    return constraints, result if constraints is not None else None
 
 
-def assess(run, report):
+def assess(run, report, *, constraint_audit=None):
     if not run.get('captures') and report.get('reject_art') is True and report.get('issues'):
         return False
     expect(run.get('captures'), '仅凭 ImageGen 原图不能签审正式稿')
@@ -360,7 +423,20 @@ def assess(run, report):
            report.get('art_sha256') == run['art']['sha256'], '主审必须同时核对原稿与本版画板')
     from image_actions import _observations
     observations = _observations(report.get('figma_checks'), REVIEWS, 'figma_checks')
-    return end['passed'] and observations
+    constraint_passed = True
+    if 'constraint_sha256' in run:
+        expect(isinstance(constraint_audit, dict) and
+               constraint_audit.get('constraint_sha256') == run['constraint_sha256'],
+               '主审缺少与本轮绑定的组件约束审计')
+        expected = constraint_audit['manual_checks']
+        observed = report.get('constraint_review', {})
+        constraint_passed = _observations(observed, expected, 'constraint_review')
+        placeholders = {'通过', '已核对', '无问题', '正常', '合格', 'ok', 'pass', 'n/a', '不适用', '符合规范'}
+        for check_id, item in observed.items():
+            detail = item['observation'].strip().strip('。.!！').casefold()
+            expect(detail not in placeholders and detail != expected[check_id].strip().casefold(),
+                   f'组件约束 {check_id} 需要实际节点或可见结果，不能只写通过或重复要求')
+    return end['passed'] and observations and constraint_passed
 
 
 def signed_fields(task, details):
@@ -370,12 +446,14 @@ def signed_fields(task, details):
     expect(hybrid(task, run) and run['status'] in ('finished', 'accepted') and run.get('review') and
            all(details[k] == run[k] for k in ('image', 'sha256', 'kind', 'page', 'screen', 'context')),
            '签审缺失或与本轮不一致')
-    images.verify_run(task, run)
-    expect(images._review_result(run, run['review']), '签审未通过')
+    _, audit = images.verify_run(task, run)
+    expect(images._review_result(run, run['review'], constraint_audit=audit), '签审未通过')
     frame = run['captures'][-1]
-    return {'figma': {k: frame[k] for k in ('file_key', 'page_id', 'frame_id', 'url', 'run_id',
-                                           'image_sha256', 'structure_sha256', 'receipt_sha256')},
-            'journal_sha256': fingerprint(dict(run, status='accepted'))}
+    fields = ('file_key', 'page_id', 'frame_id', 'url', 'run_id',
+              'image_sha256', 'structure_sha256', 'receipt_sha256')
+    if 'constraint_sha256' in run:
+        fields += ('constraint_sha256',)
+    return {'figma': {k: frame[k] for k in fields}, 'journal_sha256': fingerprint(dict(run, status='accepted'))}
 
 
 def check_signed(entry):
@@ -403,7 +481,6 @@ def recheck(task, run_id, receipt):
         expect(hybrid(task, run) and run['status'] == 'accepted' and receipt.get('run_id') == run_id,
                '只能复核本轮已签审的正式稿')
         check_signed({**row, 'figma_stale': False})
-        images.verify_run(task, run)
         actual = _identity(run, receipt)
         frame = row['figma']
         expect(actual == _identity(run, frame), '请回读原画板')
@@ -516,7 +593,7 @@ def main(argv=None):
         return bind(task, args.file_key, args.page_id)
     result = commands[args.action](task, args.run, read_json(args.receipt))
     if args.action == 'intent':
-        return {k: result[k] for k in ('id', 'target', 'intent_sha256')}
+        return {k: result[k] for k in ('id', 'target', 'intent_sha256', 'constraint_sha256') if k in result}
     return result
 
 

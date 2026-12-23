@@ -295,7 +295,7 @@ def _design(plan, context, run):
     return plan
 
 
-def _prompt(run, context, design, inputs, evidence, previous):
+def _prompt(run, context, design, inputs, evidence, previous, *, constraint_lines=()):
     purpose = {
         'preview': '方向示意，仅供选方向讨论',
         'candidate': '梨花 App 正式整屏候选方案图',
@@ -333,6 +333,9 @@ def _prompt(run, context, design, inputs, evidence, previous):
             if slots:
                 lines.append(json.dumps(slots, ensure_ascii=False))
 
+    if constraint_lines:
+        lines.extend(constraint_lines)
+
     copy = _lines(context.get('copy'), 'workflow screen copy', unique=False)
     if copy:
         lines += ['逐字使用以下清单文案。保留原有文字和标点，避免添加清单外的界面文案：', *copy]
@@ -350,7 +353,8 @@ def start(task, run_id, plan):
         expect(context.get('scope_revision', 1) == run.get('scope_revision', 1),
                'The prepared run belongs to a retired scope. Open a new run.')
         design = _design(plan, context, run)
-        if figma.hybrid(task, run):
+        hybrid = figma.hybrid(task, run)
+        if hybrid:
             run['target'] = figma.target(read_json(task / 'workflow.json')['figma'])
             size = design.get('logical_size', [375, 812])
             expect(isinstance(size, list) and len(size) == 2 and all(type(x) is int and x > 0 for x in size),
@@ -359,14 +363,20 @@ def start(task, run_id, plan):
         if previous:
             _verified_image(previous)
         inputs, evidence, receipt_hashes = _references(task, run, context, design, previous)
-        prompt = _prompt(run, context, design, inputs, evidence, previous)
+        run.update(context=context, design=design, inputs=inputs, lookup=evidence, lookup_receipts=receipt_hashes)
+        constraint_lines = ()
+        if hybrid:
+            from component_contract import prepare
+            run['constraint_schema'] = 1
+            run['constraint_sha256'], constraint_lines = prepare(task, run, design, evidence)
+            _lines(constraint_lines, '本轮组件约束提示', unique=False)
+        prompt = _prompt(run, context, design, inputs, evidence, previous, constraint_lines=constraint_lines)
         arguments = {'prompt': prompt, 'transparent_background': False}
         if inputs:
             arguments['referenced_image_paths'] = [item['path'] for item in inputs]
-        run.update(status='started', started_at=datetime.now(timezone.utc).isoformat(),
-                   context=context, design=design, inputs=inputs,
-                   lookup=evidence, lookup_receipts=receipt_hashes, imagegen_args=arguments)
-        if run.get("renderer") == "hybrid":
+        run.update(status='started', started_at=datetime.now(timezone.utc).isoformat(), imagegen_args=arguments)
+        if hybrid:
+            figma.load_constraints(task, run)
             run["plan_sha256"] = figma.plan_hash(run)
         return _save(task, run)
 
@@ -420,10 +430,12 @@ def _verified_image(run):
            processing['size'] == run['size'], 'The selected PNG differs from its processing record')
 
 
-def _verify_input_files(task, run):
+def _verify_input_files(task, run, *, check_constraints=True):
     if figma.hybrid(task, run):
         expect(run.get("plan_sha256") == figma.plan_hash(run) and set(run["lookup_receipts"]) == set(LOOKUPS),
-               "本轮设计计划、输入顺序或制作目标已变化")
+               "本轮设计计划、输入顺序、组件约束或制作目标已变化")
+        if check_constraints:
+            figma.load_constraints(task, run)
     for key, checksum in run['lookup_receipts'].items():
         receipt = _directory(task, run['id']) / LOOKUPS[key]
         expect(receipt.is_file() and not receipt.is_symlink() and digest(receipt) == checksum,
@@ -493,7 +505,9 @@ def _actual_call(run, receipt):
 def _verify_recorded_call(task, run):
     _verified_image(run)
     if figma.hybrid(task, run):
-        figma.verify(task, run)
+        constraints, audit = figma.verify(task, run)
+    else:
+        constraints, audit = None, None
     _, output = _actual_call(run, run['call'])
     images = [output, {'path': run['image'], 'sha256': run['sha256']}]
     if processing := run.get('processing'):
@@ -502,13 +516,15 @@ def _verify_recorded_call(task, run):
     if run.get('art'):
         images.append(run['art'])
     _check_reference_inputs(task, run, run['inputs'], outputs=images)
+    return constraints, audit
 
 
 def verify_run(task, run):
-    """Recheck the selected PNG and the stored evidence for its actual call."""
+    """Recheck the selected PNG and return its verified constraints and latest audit."""
     task = Path(task).resolve()
-    _verify_recorded_call(task, run)
-    _verify_input_files(task, run)
+    verified = _verify_recorded_call(task, run)
+    _verify_input_files(task, run, check_constraints=False)
+    return verified
 
 
 def _archive(path, data, image_hash):
@@ -621,7 +637,7 @@ def _observations(records, fields, label):
     return all(item['pass'] for item in records.values())
 
 
-def _review_result(run, report):
+def _review_result(run, report, *, constraint_audit=None):
     expect(isinstance(report, dict) and report.get('reviewer') == 'main', 'The main agent signs the visual review')
     expect(report.get('image_sha256') == run['sha256'], 'The review must bind to the selected PNG’s SHA-256')
     expect(report.get('call_reference') == run['call']['call_reference'],
@@ -633,7 +649,7 @@ def _review_result(run, report):
     required_size = run['design'].get('required_size')
     passed = checks and changes and protected and not issues and (not required_size or required_size == run['size'])
     if run.get('renderer') == 'hybrid':
-        passed = figma.assess(run, report) and passed
+        passed = figma.assess(run, report, constraint_audit=constraint_audit) and passed
     expect(passed or bool(issues), 'Record concrete problems before requesting a new revision')
     return passed
 
@@ -644,18 +660,18 @@ def review(task, run_id, report):
         _main_only(task)
         run = _load(task, run_id)
         expect(run['status'] in RECORDED_STATUSES, 'Review the selected PNG after recording the actual call')
-        _verify_recorded_call(task, run)
+        _, audit = _verify_recorded_call(task, run)
         if run['status'] in ('accepted', 'rejected'):
             expect(run['review'] == report, 'The screen already has an immutable review')
             return run
-        passed = _review_result(run, report)
+        passed = _review_result(run, report, constraint_audit=audit)
         if 'review' in run:
             expect(run['review'] == report, 'Retry the pending registration using the same review')
             registered = read_json(task / 'workflow.json').get('runs', {})
             if run_id not in registered:
-                _verify_input_files(task, run)
+                _verify_input_files(task, run, check_constraints=False)
         else:
-            _verify_input_files(task, run)
+            _verify_input_files(task, run, check_constraints=False)
             context = workflow.authorize(task, run['kind'], run['page'], run['screen'])
             expect(context == run['context'], 'Page authorization or reference selection changed since start')
             run['review'] = report
