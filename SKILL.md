@@ -1,11 +1,14 @@
 ---
 name: lihua-ui-design-precision-image
 metadata:
+  author: "Jinglin"
   version: "1.2.0"
 description: 根据梨花 App 需求用 ImageGen 设计整屏，再用官方 Figma MCP 制作可编辑基准、状态和候选，先守住真实组件约束，再逐屏同宽对照、独立审核和自主返修。人工改稿复制上一版 Page，反馈存于本次需求目录，全量主审后按用户点名探索。原型仅供理解业务和大致位置。
 ---
 
 # 梨花 UI 设计技能
+
+首次使用见[安装说明](README.md#安装)。用户只请求检查安装或提供图库本地链接时，按[图库检索说明](references/library.md)核对资源，沿用本次需求指定的同步目录，等收到设计需求再启动制作。
 
 新任务按[清单](references/routing.md#初始化)使用 `init --hybrid`，确认 `renderer=hybrid`、`visual_schema=1`。在获准的 Figma 制作文件中逐屏建立独立版本。已审正式稿由可编辑画板和同版 PNG 共同确定，ImageGen 整屏原稿保留在制作历史。旧任务按[兼容说明](references/workflow.md#恢复与旧版切换)接续，禁止把缺少证据的新任务降为旧版。设计系统使用指定的[梨花源库](https://www.figma.com/design/05gUNwjkjMts6RdEfBaWs8/?node-id=0-1)，按用户实际指定的版本替换。
 

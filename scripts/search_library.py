@@ -7,7 +7,7 @@ from pathlib import Path
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root', type=Path, default=Path('/Users/zhangjinglin/Documents/梨花需求处理/APP UI图库'))
+    parser.add_argument('--root', type=Path, default=Path.home() / 'Documents/梨花需求处理/APP UI图库')
     scope = parser.add_mutually_exclusive_group(required=True)
     scope.add_argument('--module', nargs='+')
     scope.add_argument('--all', action='store_true')
