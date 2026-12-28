@@ -1,6 +1,6 @@
-# ![梨花 UI 设计技能 · ImageGen × Figma](assets/lihua-ui-design-skill-cover.png)
+[![梨花 UI 设计技能 · ImageGen × Figma](https://raw.githubusercontent.com/enzosefut/Lihua-UIdesign-Skill/main/assets/cover.jpg)](assets/lihua-ui-design-skill-cover.png)
 
-**技能作者　Jinglin** · v1.2.1 · [版本记录](CHANGELOG.md)
+**梨花 UI 设计技能** · v1.2.1 · 作者 Jinglin · [版本记录](CHANGELOG.md)
 
 在 Codex 中根据需求设计梨花 App 页面，交付可编辑的 Figma 稿。ImageGen 负责整屏视觉设计，Figma MCP 使用梨花组件库里的真实组件制作页面。每屏都要核对组件属性、对照原稿审图，并在交付前修复发现的问题。
 

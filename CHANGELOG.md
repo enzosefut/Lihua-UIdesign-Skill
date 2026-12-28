@@ -2,6 +2,10 @@
 
 ## 未发布
 
+### 2026-12-28 · 修复 README 封面加载
+
+在 `README.md` 直接引用同尺寸的渐进式 JPEG 预览 `assets/cover.jpg`，减少加载体积和跳转。点击预览可打开 PNG 原图。标题和 Jinglin 署名独立于图片显示。已核对两份图片尺寸及预览文件的解码结果。
+
 ### 2026-12-28 · 更新 GitHub 首页封面
 
 在 `README.md` 顶部使用署名 Jinglin 的[梨花 UI 设计技能封面](assets/lihua-ui-design-skill-cover.png)，以梨花橙和曲线锚点呈现从整屏设计到可编辑界面的流程。核对了相对路径、PNG 完整性和原图一致性。技能版本与执行流程保持不变。
