@@ -346,7 +346,7 @@ def _prompt(run, context, design, inputs, evidence, previous, *, constraint_line
         reuse = design['reuse_gallery']
         available = {item['id'] for item in evidence['gallery']}
         expect(isinstance(reuse, dict) and reuse and set(reuse) <= available
-               and all(_text(detail) for detail in reuse.values()), '指定复用须引用本轮已选 App 图库 ID 和实际部位')
+               and all(_text(detail) for detail in reuse.values()), '指定复用须引用本轮已选的 App 页面图库截图 ID 和实际部位')
         lines.extend(f'按 App 现有设计复用 {key} 中的 {value}，保留结构与状态表达。' for key, value in reuse.items())
     components = evidence.get('design_system', [])
     if components:

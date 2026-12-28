@@ -8,8 +8,8 @@ from lookup import _gallery_hits
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root', help='本地路径或 file:// 链接，优先于本机绑定')
+    parser = argparse.ArgumentParser(description='预查 App 页面图库，正式查询使用 lookup.py gallery。')
+    parser.add_argument('--root', help='App 页面图库的本地路径或 file:// 链接，优先于本机绑定')
     scope = parser.add_mutually_exclusive_group(required=True)
     scope.add_argument('--module', nargs='+')
     scope.add_argument('--all', action='store_true')

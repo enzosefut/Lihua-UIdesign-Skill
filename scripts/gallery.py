@@ -330,10 +330,10 @@ def initialize(root, action, *, bind=True):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description='检查、初始化或刷新 App 页面图库的本机索引。组件切图库由梨花设计系统维护。')
     parser.add_argument('action', choices=['init', 'status', 'check', 'refresh'],
                         help='绑定本机目录、检查变化、只读检查或增量刷新')
-    parser.add_argument('--root', help='图库本地路径或 file:// 链接')
+    parser.add_argument('--root', help='App 页面图库的本地路径或 file:// 链接，包含页面索引和各版本截图')
     parser.add_argument('--no-bind', action='store_true', help='仅为本次指定位置建索引，保留本机默认图库')
     args = parser.parse_args()
     if args.no_bind and (args.action != 'init' or not args.root):
@@ -344,7 +344,7 @@ def main():
     except ImportError:
         parser.error('校验原图需使用已安装 Pillow 的 Python 3')
     except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
-        parser.error(f'本地图库检查失败：{exc}')
+        parser.error(f'App 页面图库检查失败：{exc}')
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

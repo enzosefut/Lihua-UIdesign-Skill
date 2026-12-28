@@ -2,6 +2,16 @@
 
 ## 未发布
 
+## 1.2.1 · 2026-12-28
+
+本版增加 App 页面图库的本机初始化和增量刷新。组件切图库仍由梨花设计系统维护。正式制作继续分别查询两套图库，保留各自的选图、归档和审核记录。调用名、安装目录和旧任务记录保持不变。
+
+### 2026-12-28 · 明确两套图库的分工
+
+- 在 [安装说明](README.md#两套图库怎么用)和[正式查询说明](references/lookup.md)区分来源、目录、更新操作、查询记录与选图归档。刷新 App 页面图库只更新本机索引，组件切图库仅按明确要求通过设计系统同步。
+- 统一技能入口、选择器、操作说明、命令帮助和新审图对照中的图库名称，保留原始审核记录的校验方式。涉及 `SKILL.md`、`README.md`、`agents/openai.yaml`、`references/{lookup,library,figma-lookup,image-actions,imagegen-inputs,quality-gates,visual-board,visual-review}.md`、`references/steps/{refine,extend,explore}.md` 和 `scripts/{gallery,search_library,lookup,figma_lookup,image_actions,visual_board}.py`。
+- Git 仓库保留 7 个测试文件，供维护者验证工作流。供同事安装的 UI 设计 ZIP 仅包含技能运行文件和文档。核对版本、技能格式、说明链接和两类查询命令，原有 70 项测试、仓库外 26 项图库专项检查和 17 项 V1.2 流程检查通过。
+
 ### 2026-12-28 · 本机图库初始化和检索记录
 
 - 为使用不同网盘目录的同事增加[本机初始化](references/library.md#本地图库初始化)、只读检查、临时目录和增量刷新。在个人目录建立检索索引，保留共享图库原件与分类。按实际文件路径、格式和标签筛选，统一预查与正式检索。保留现有默认目录设置，用户指定路径优先。

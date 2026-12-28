@@ -330,24 +330,26 @@ def _add_choices(parser, *, required=False):
 def _parse(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
-    for category, description in (("design-system", "查询梨花组件与字号规范"),
-                                  ("gallery", "查询梨花 App 页面截图")):
+    for category, description in (("design-system", "旧任务查询梨花组件切图库与字号规范"),
+                                  ("gallery", "查询 App 页面图库中的整页截图")):
         search = actions.add_parser(category, help=description)
         search.add_argument("task", type=Path)
         search.add_argument("run_id")
-        search.add_argument("--root", default=DESIGN_ROOT if category == "design-system" else None)
+        search.add_argument("--root", default=DESIGN_ROOT if category == "design-system" else None,
+                            help="组件切图库所属的设计系统根目录" if category == "design-system"
+                            else "App 页面图库的网盘本地目录，默认使用已绑定的位置")
         search.add_argument("--term", action="append", default=[], help="关键词，可重复")
         search.add_argument("--limit", type=int, default=12, help="最多显示的候选数量")
         _add_choices(search)
         if category == "gallery":
             scope = search.add_mutually_exclusive_group(required=True)
             scope.add_argument("--module", action="append", default=[], help="主模块，可重复")
-            scope.add_argument("--all", action="store_true", help="查询全库瘦索引")
+            scope.add_argument("--all", action="store_true", help="跨模块检索 App 页面图库")
             search.add_argument("--secondary", action="append", default=[], help="按次模块筛选")
             search.add_argument("--ui", action="append", default=[], help="按界面形态筛选")
-    figma = actions.add_parser("figma-design-system", help="登记本轮实际 Figma 查询和所选组件原图")
+    figma = actions.add_parser("figma-design-system", help="登记本轮 Figma 查询和组件切图库选图")
     figma.add_argument("task", type=Path)
-    figma.add_argument("--root", type=Path, help="本轮指定的全量本地切图库目录，默认用配套梨花设计系统")
+    figma.add_argument("--root", type=Path, help="含 catalog.json 和组件切图库的完整设计系统根目录")
     figma.add_argument("run_id")
     figma.add_argument("--receipt", type=Path, required=True, help="实际 MCP 回执与选图记录")
     select = actions.add_parser("select", help="从同轮已查询的候选中选图")

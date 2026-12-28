@@ -133,7 +133,7 @@ def _gallery(root, run):
     receipt = _bytes(root / 'gallery.json', run.get('lookup_receipts', {}).get('gallery'))
     selected = [(item['path'], item['sha256']) for item in json.loads(receipt)['selected']]
     expect([(item['path'], item['sha256']) for item in entries] == selected,
-           'App 图库输入与本轮归档的选图不一致')
+           'App 页面图库输入与本轮归档的选图不一致')
     return entries
 
 
@@ -220,13 +220,20 @@ def _url(task, directory, task_relative):
     return quote(os.path.relpath(task / task_relative, directory), safe='/')
 
 
+def _display_label(row):
+    # Existing signed manifests include the original label. Change only what new boards display.
+    if row['role'] == 'gallery':
+        return row['label'].replace('App 图库原图', 'App 页面图库原图')
+    return row['label']
+
+
 def _comparison_html(task, directory, manifest, panels):
     figures = []
     for row, data in panels:
         path = Path(row['path'])
         src = ('data:image/png;base64,' + base64.b64encode(data).decode('ascii')
                if path.is_absolute() else _url(task, directory, path))
-        label = escape(row['label'])
+        label = escape(_display_label(row))
         size = ' × '.join(map(str, row['size']))
         image = f'<img src="{src}" alt="{label}" width="{row["size"][0]}" height="{row["size"][1]}">'
         if not path.is_absolute():
@@ -262,7 +269,7 @@ def _comparison_png(panels, width):
     drawing = ImageDraw.Draw(canvas)
     for index, ((row, data), height) in enumerate(zip(panels, heights)):
         left = pad + index * (width + gap)
-        label = row['label'] if font_path.is_file() else row['role']
+        label = _display_label(row) if font_path.is_file() else row['role']
         drawing.text((left, 8), label, fill='#25221e', font=font)
         with Image.open(BytesIO(data)) as original:
             resized = original.convert('RGBA').resize((width, height), getattr(Image, "Resampling", Image).LANCZOS)

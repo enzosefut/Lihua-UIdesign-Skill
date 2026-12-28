@@ -15,7 +15,7 @@ python3 "$SCRIPTS/image_actions.py" open "$TASK" base P01 S01
 RUN='<open 返回的 id>'
 ```
 
-图像类型为页面基准图 `base`、状态图 `state`、正式候选方案 `candidate`、选前示意 `preview`。制作前三种图和各自的修订时，都用本轮 ID 跑[组件查询](imagegen-inputs.md#组件规范)和[图库查询](library.md#正式生图的当轮图库查询)，按各自方法打开候选参考图、登记选图与用途。选前示意使用纯文字。
+图像类型为页面基准图 `base`、状态图 `state`、正式候选方案 `candidate`、选前示意 `preview`。制作前三种图和各自的修订时，都用本轮 ID 跑[组件规范与组件切图库查询](imagegen-inputs.md#组件规范)和[App 页面图库查询](library.md#正式生图的当轮图库查询)，按各自方法打开候选参考图、登记选图与用途。选前示意使用纯文字。
 
 调用前按[通用 UI 设计 · 逐屏设计](general-ui-design/before-generation.md)决定用户任务、读屏顺序、布局、排字和主要动作。可用 `format` 写目标逻辑尺寸与画布要求。对局部编辑和状态把能改什么、哪些内容要保护写到具体位置。清单中的保护项要逐条出现在 `preserve`，逐字文案自动从该屏清单读取。只有用户要求严格像素尺寸时才填 `required_size`，以 `[宽, 高]` 表示。该字段核对最终选图的实际像素尺寸。
 

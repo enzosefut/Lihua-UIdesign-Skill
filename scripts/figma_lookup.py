@@ -235,7 +235,7 @@ def _select(directory, key, candidates, selections, locators, *, archive, root=N
                 expect("local_reference" not in choice, "本地切图来源只可由索引解析，请只填写选择和用途")
                 if catalog is None:
                     catalog = _local_catalog(root)
-                expect(catalog.key == key, "本地切图库与任务指定的 Figma 源库不一致")
+                expect(catalog.key == key, "组件切图库与任务指定的 Figma 源库不一致")
                 reference, data = catalog.match(candidates[node_id])
             else:
                 # Replays must not depend on the currently installed snapshot.
