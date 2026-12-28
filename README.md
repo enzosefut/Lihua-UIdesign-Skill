@@ -1,4 +1,4 @@
-# 梨花 UI 设计技能
+# ![梨花 UI 设计技能 · ImageGen × Figma](assets/lihua-ui-design-skill-cover.png)
 
 **技能作者　Jinglin** · v1.2.1 · [版本记录](CHANGELOG.md)
 
