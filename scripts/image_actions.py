@@ -154,6 +154,8 @@ def _query_inputs(task, run_id):
             expect(_text(item.get('reason')), f'{key} selection needs its use on this screen')
             asset = _asset(item['path'], key, item['reason'])
             expect(asset['sha256'] == item['sha256'], f'{key} source changed before start')
+            if key == 'gallery' and item.get('source_path'):
+                asset['source_path'] = item['source_path']
             inputs.append(asset)
         evidence[key] = items
         receipt_hashes[key] = digest(receipt)
@@ -284,7 +286,8 @@ def _reject_previews(task, inputs):
             preview_hashes.add(previous['sha256'])
         if previous.get('call'):
             preview_paths.add(previous['call']['output']['path'])
-    expect(not any(item['sha256'] in preview_hashes or item['path'] in preview_paths for item in inputs),
+    expect(not any(item['sha256'] in preview_hashes or item['path'] in preview_paths
+                   or item.get('source_path') in preview_paths for item in inputs),
            'Direction previews, including any exact copy, cannot be formal image inputs')
 
 

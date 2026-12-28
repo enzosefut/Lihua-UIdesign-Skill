@@ -4,18 +4,18 @@
 import argparse
 import hashlib
 import json
+import shutil
 import struct
 from datetime import datetime, timezone
 from pathlib import Path
 
 import figma_lookup
+import gallery
 from shared import digest, expect, lock, read_json, safe_id, write_json
 
 
 DESIGN_ROOT = Path.home() / ".codex/skills/lihua-design-system"
-GALLERY_ROOT = Path.home() / "Documents/梨花需求处理/APP UI图库"
 RECEIPTS = {"design-system": "ds.json", "gallery": "gallery.json"}
-ROOTS = {"design-system": DESIGN_ROOT, "gallery": GALLERY_ROOT}
 
 
 def _words(values):
@@ -108,7 +108,8 @@ def _module_key(modules, value):
     raise ValueError(f"图库模块不存在：{value}。可选模块：{', '.join(modules)}")
 
 
-def _gallery_hits(root, query, sources):
+def _export_pages(root, query, sources):
+    """Keep the original source and scoring contract for pre-initialization receipts."""
     index = root / "_taxonomy" if (root / "_taxonomy").is_dir() else root
     routing = _read_source(_source_path(root, index.relative_to(root) / "modules-catalog.json"),
                            sources)
@@ -124,20 +125,45 @@ def _gallery_hits(root, query, sources):
         for item in _read_source(source, sources)["pages"]:
             pages[(item["f"], item["n"])] = item
 
+    return pages, secondary, {"index_version": routing.get("v"), "generated_at": routing.get("generatedAt")}
+
+
+def _gallery_hits(root, query, sources, *, include_assets=False, include_unindexed=False):
+    local = None
+    if query.get("local_index"):
+        expect(query["local_index"] == gallery.SCHEMA, "本机图库索引版本不受支持")
+        local = gallery.load(root, sources)
+        modules = {key: {"id": name} for key, name in gallery.ALIASES.items()}
+        secondary = {_module_key(modules, key) for key in query["secondary"]}
+        scope = {_module_key(modules, key) for key in query["modules"]}
+        pages = {(row["f"], row["n"]): row for row in local["rows"].values()
+                 if query["all"] or row["p"] in scope}
+        if include_unindexed and query["all"]:
+            for rel in local["unindexed"]:
+                file = Path(rel)
+                pages[(str(file.parent), file.stem)] = {"p": "unindexed", "relative": rel}
+        version_info = {"index_version": local["schema"], "generated_at": local["generated_at"],
+                        "local_index": local["summary"]["mode"]}
+    else:
+        pages, secondary, version_info = _export_pages(root, query, sources)
+
     hits = []
     for (version, name), page in pages.items():
         tags = page.get("u", [])
-        if page.get("p") in {"assets", "assets-ui"}:
+        if not include_assets and (page.get("p") in {"assets", "assets-ui"} or page.get("excluded")):
             continue
         if secondary and secondary.isdisjoint(page.get("s", [])):
             continue
         if query["ui"] and set(query["ui"]).isdisjoint(tags):
             continue
-        score = _score(query["terms"], (name, *tags))
+        extras = page.get("k", []) if local else []
+        score = _score(query["terms"], (name, *tags, *extras))
         if query["terms"] and not score:
             continue
-        relative = Path(version) / (name + ".png")
+        relative = Path(page["relative"]) if local and "relative" in page else Path(version) / (name + ".png")
         path = _source_path(root, relative)
+        if local:
+            expect(path == root / relative and path.is_file(), f"本机索引与图片不符：{relative}")
         hits.append({
             "id": relative.as_posix(),
             "version": version,
@@ -149,8 +175,12 @@ def _gallery_hits(root, query, sources):
             "exists": path.is_file(),
             "score": score,
         })
+        if local:
+            hits[-1]["indexed_sha256"] = local["images"][relative.as_posix()]
+            if page.get("page_id"):
+                hits[-1]["page_id"] = page["page_id"]
     hits.sort(key=lambda item: (-item["score"], not item["exists"], item["id"]))
-    return hits, {"index_version": routing.get("v"), "generated_at": routing.get("generatedAt")}
+    return hits, version_info
 
 
 def _search(category, root, query):
@@ -187,7 +217,29 @@ def _png_size(path):
     return [width, height]
 
 
-def _selection(result, choices):
+def _pin_gallery(directory, item, *, create):
+    """Keep original bytes for later visual review, with the source still checked before start."""
+    source = Path(item["path"])
+    expect(item["indexed_sha256"] == item["sha256"], f"原图已变化，请刷新图库再查询：{source}")
+    folder = directory / "gallery-inputs"
+    name = hashlib.sha256(item["id"].encode()).hexdigest()[:16] + "-" + item["sha256"] + ".png"
+    path = folder / name
+    expect(not folder.is_symlink() and not path.is_symlink(), "图库归档位置不能是符号链接")
+    if create and not path.exists():
+        folder.mkdir(exist_ok=True)
+        with source.open("rb") as src, path.open("xb") as dest:
+            try:
+                shutil.copyfileobj(src, dest)
+                dest.flush()
+                expect(digest(path) == item["sha256"], "归档时原图发生变化，请重新查询")
+            except Exception:
+                path.unlink(missing_ok=True)
+                raise
+    expect(path.is_file() and digest(path) == item["sha256"], f"本轮图库归档已变化或缺失：{path}")
+    return {**item, "source_path": str(source), "path": str(path)}
+
+
+def _selection(result, choices, *, directory=None, create=False):
     root = Path(result["root"])
     candidates = {candidate["id"]: candidate for candidate in result["candidates"]}
     selected = []
@@ -213,6 +265,8 @@ def _selection(result, choices):
             selected_item["tree_source"] = tree_sources
         selected.append(selected_item)
         selected_ids.add(candidate_id)
+    if result["category"] == "gallery" and result["query"].get("local_index"):
+        return [_pin_gallery(directory, item, create=create) for item in selected]
     return selected
 
 
@@ -222,9 +276,10 @@ def _integrity(record):
 
 
 def _receipt(run, result, choices, queried_at):
+    directory = Path(run["task"]) / "runs" / run["id"]
     record = {
         "run": run, "queried_at": queried_at, "result": result,
-        "selected": _selection(result, choices),
+        "selected": _selection(result, choices, directory=directory, create=True),
     }
     return {**record, "receipt_sha256": _integrity(record)}
 
@@ -253,7 +308,7 @@ def _load(directory, run, category, *, require_selected=True):
     if require_selected:
         expect(selected, f"本轮查询还未选择适用原图：{path.name}")
     choices = [(item["id"], item["reason"]) for item in selected]
-    expect(selected == _selection(current, choices), f"选中的原图或节点已变化，请重新查询：{path}")
+    expect(selected == _selection(current, choices, directory=directory), f"选中的原图或节点已变化，请重新查询：{path}")
     return record
 
 
@@ -280,7 +335,7 @@ def _parse(argv):
         search = actions.add_parser(category, help=description)
         search.add_argument("task", type=Path)
         search.add_argument("run_id")
-        search.add_argument("--root", type=Path, default=ROOTS[category])
+        search.add_argument("--root", default=DESIGN_ROOT if category == "design-system" else None)
         search.add_argument("--term", action="append", default=[], help="关键词，可重复")
         search.add_argument("--limit", type=int, default=12, help="最多显示的候选数量")
         _add_choices(search)
@@ -333,10 +388,26 @@ def main(argv=None):
                     if category == "gallery":
                         query.update(modules=_words(args.module), all=args.all,
                                      secondary=_words(args.secondary), ui=_words(args.ui))
-                    result = _search(category, args.root.expanduser().resolve(), query)
+                        root = gallery.resolve_root(args.root)
+                        if gallery.has_index(root):
+                            query["local_index"] = gallery.SCHEMA
+                    else:
+                        root = Path(args.root).expanduser().resolve()
+                    result = _search(category, root, query)
                     queried_at = datetime.now(timezone.utc).isoformat()
                 record = _receipt(run, result, args.choose, queried_at)
             path = directory / RECEIPTS[category]
+            if category == "gallery" and path.is_file() and record["result"]["query"].get("local_index"):
+                # The latest receipt alone is eligible for start. Preserve earlier searches for review.
+                expect(not path.is_symlink(), "图库回执不能是链接")
+                history = directory / "gallery-history"
+                expect(not history.is_symlink(), "检索记录目录不能是链接")
+                history.mkdir(exist_ok=True)
+                previous = history / (digest(path) + ".json")
+                if not previous.exists():
+                    with previous.open("xb") as stream:
+                        stream.write(path.read_bytes())
+                expect(not previous.is_symlink() and digest(previous) == digest(path), "历史检索记录有冲突")
             write_json(path, record)
         print(json.dumps({"receipt": str(path), **record}, ensure_ascii=False, indent=2))
     except (OSError, KeyError, TypeError, ValueError) as error:

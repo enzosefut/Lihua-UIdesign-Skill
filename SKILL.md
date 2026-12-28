@@ -3,14 +3,14 @@ name: lihua-ui-design-precision-image
 metadata:
   author: "Jinglin"
   version: "1.2.0"
-description: 根据梨花 App 需求用 ImageGen 设计整屏，再用官方 Figma MCP 制作可编辑基准、状态和候选，先守住真实组件约束，再逐屏同宽对照、独立审核和自主返修。人工改稿复制上一版 Page，反馈存于本次需求目录，全量主审后按用户点名探索。原型仅供理解业务和大致位置。
+description: 初始化、检查和更新团队网盘同步的梨花 App 本地图库，检索现有页面。根据梨花 App 需求用 ImageGen 设计整屏，再用官方 Figma MCP 制作可编辑基准、状态和候选，先守住真实组件约束，再逐屏同宽对照、独立审核和自主返修。人工改稿复制上一版 Page，反馈存于本次需求目录，全量主审后按用户点名探索。原型仅供理解业务和大致位置。
 ---
 
 # 梨花 UI 设计技能
 
 首次使用见[安装说明](README.md#安装)。配套的[梨花 App 设计系统 Skill](https://github.com/enzosefut/lihua-design-system)从公开仓库获取，安装到 `~/.codex/skills/lihua-design-system/`，与本技能并列。制作时读取本地安装的设计系统，保留每轮 Figma 源库核对。
 
-App 图库由团队网盘单独同步。用户只请求检查安装或提供图库本地链接时，按[图库检索说明](references/library.md)核对资源，沿用本次需求指定的同步目录，等收到设计需求再启动制作。
+**本地图库。** 收到用户要使用的同步目录或本机 `file://` 链接时，按[初始化与更新](references/library.md#本地图库初始化)运行 `python3 -B scripts/gallery.py init --root "$GALLERY"`，检索并实看样图。仅要求检查时用 `check`，临时目录用 `init --no-bind`。平时用 `status` 检查已绑定图库，发现同步变化时执行 `refresh` 后再查。只初始化、查图或检查安装时，不创建需求、不生图、不操作 Figma。
 
 新任务按[清单](references/routing.md#初始化)使用 `init --hybrid`，确认 `renderer=hybrid`、`visual_schema=1`。在获准的 Figma 制作文件中逐屏建立独立版本。已审正式稿由可编辑画板和同版 PNG 共同确定，ImageGen 整屏原稿保留在制作历史。旧任务按[兼容说明](references/workflow.md#恢复与旧版切换)接续，禁止把缺少证据的新任务降为旧版。设计系统使用指定的[梨花源库](https://www.figma.com/design/05gUNwjkjMts6RdEfBaWs8/?node-id=0-1)，按用户实际指定的版本替换。
 
@@ -54,7 +54,7 @@ python3 scripts/workflow.py next "$TASK"
 进入动作 2 前，先准备本次生图。按[单屏调用](references/image-actions.md)为屏号、类型和本版开新记录。一屏一版一次实际整屏生图，正式稿另有多次可追溯的 Figma 操作。失败和返修保留旧记录。先判断是否有已回图待登记的尝试。
 
 2. **查询设计系统。** 加载[梨花设计系统](../lihua-design-system/SKILL.md)了解约定。混合任务按[本轮实时查询](references/figma-lookup.md)以官方 Figma MCP 读取指定源库的变体、逻辑尺寸、文字槽和变量绑定，使用用户定期更新的全量本地切图库。按本轮选定的变体打开对应 PNG，记录用途、快照和来源，归档后作为实际 ImageGen 输入。正常制作不重复导出组件切图，不自动改库。保留当轮在线读回和 App 图库查询。从 `constraint_basis` 核对[14 条组件规则](../lihua-design-system/constraints.md)、真实变体及父组件已有覆盖。[组件查询脚本](scripts/lookup.py)
-3. **检索 App 图库。** 使用[图库检索方法](references/library.md#正式生图的当轮图库查询)，在同一本次尝试中单独实际检索，打开候选页面，选定本屏取用的布局或控件关系。明确要求整件复用时把图库 ID 和部位写入 `reuse_gallery`，独审逐项核实。**每次生成页面基准图、状态图、正式候选方案或它们的修订版，都执行动作 2 和 3**。可以再次选用同一素材；本轮的两份查询结果各自留档。从已有基准制作状态图时，同样执行两次查询。选前纯文字方向示意以空图输入制作。[图库查询实现](scripts/lookup.py)
+3. **检索 App 图库。** 按[当轮图库查询](references/library.md#正式生图的当轮图库查询)在本次尝试中独立检索，打开候选页面，选定本屏取用的布局或控件关系。初始化和预查不能替代本轮正式查询。已初始化图库的选图原件随本轮归档。明确要求整件复用时把图库 ID 和部位写入 `reuse_gallery`，独审逐项核实。**每次生成页面基准图、状态图、正式候选方案或它们的修订版，都执行动作 2 和 3**。可以再次选用同一素材；本轮的两份查询结果各自留档。从已有基准制作状态图时，同样执行两次查询。选前纯文字方向示意以空图输入制作。[图库查询实现](scripts/lookup.py)
 4. **逐屏设计。** 所有生成类型都使用本技能内置的[通用 UI 设计 · 出图前逐屏设计](references/general-ui-design/before-generation.md)，写出本屏任务、阅读顺序、布局、文字主次和可改/保护区域。局部修改写清边界；方向示意写清选择依据；状态写清本轮变化。
 5. **准备单屏生图输入。** 逐字文案来自逐屏清单。按[当轮组件约束](references/component-constraints.md)登记有条件的调整。正式轮次的 `start` 检查并冻结约束与选件，按实际可调范围组织提示词。按当前目标组织有序输入、用途和提示词，核实每张原图。制作状态图时，第一张输入始终是该页基准图；状态修订时另附待修旧图定位症状。调用前核对原型排除清单；正式输入还须排除选前示意及其衍生图。若本地快照不足，补取可追溯来源；权限或业务冲突才请用户处理。[输入顺序与提示词组装](scripts/image_actions.py)
 6. **执行并登记单屏设计。** 依次执行 `start`、本阶段 `check`、[ImageGen](../.system/imagegen/SKILL.md) 真实调用与 [finish](references/image-actions.md)。保留原始 PNG、尺寸、输入及真实调用位置。默认内置工具，配套 CLI、缩放和裁切沿用授权规则。选前方向示意到此只需原有审图。正式屏由主代理实看原稿并[冻结构图、控件、层级、光影和差异依据](references/visual-review.md)，再按 [Figma 制作与登记](references/figma-production.md) 执行 `intent`、官方 MCP 制作、`capture`。使用真实组件、绑定、原生文字、自动布局和独立素材。制作前读本轮 `component-constraints.json` 的选件摘要和调整范围。规范优先于原稿尺寸。新版回读和终审复读均开启 `component_guard: true`。已登记整页副本中的纯 Figma 反馈可[复用已签审原稿](references/figma-production.md#反馈副本上的局部修订)。状态首张生图输入与复制画板来自同页同版已审基准。不得覆盖旧画板、修改共享母版或靠整屏底图假装可编辑。

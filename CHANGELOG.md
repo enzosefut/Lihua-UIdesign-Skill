@@ -2,6 +2,12 @@
 
 ## 未发布
 
+### 2026-12-28 · 本机图库初始化和检索记录
+
+- 为使用不同网盘目录的同事增加[本机初始化](references/library.md#本地图库初始化)、只读检查、临时目录和增量刷新。在个人目录建立检索索引，保留共享图库原件与分类。按实际文件路径、格式和标签筛选，统一预查与正式检索。保留现有默认目录设置，用户指定路径优先。
+- 新版查询保留同轮过往回执，归档选中的 PNG，核对原图和归档摘要，并使原路径仍能用于原型排除与影响追踪。旧回执按原格式复核。涉及 `README.md`、`SKILL.md`、`references/library.md` 和 `scripts/{gallery,search_library,lookup,image_actions,prototype_sources,delivery}.py`。
+- 通过原有 70 项、旧流程兼容 116 项、V1.2 流程 17 项和仓库外图库专项 26 项检查。在仓库外模拟同步目录、索引损坏和选图变更，复核 57 份历史回执并重放 17 组检索条件。未修改共享图库、历史需求或 Figma，未连接网盘服务或实际生图。
+
 ### 2026-12-28 · 补充设计系统公开仓库和安装入口
 
 - 在 `SKILL.md` 和 [README.md](README.md#安装) 补充[梨花 App 设计系统仓库](https://github.com/enzosefut/lihua-design-system)。列出两个 Skill 的下载链接和安装目录，方便同事从 GitHub 获取配套版本。App 图库继续通过团队网盘单独同步。

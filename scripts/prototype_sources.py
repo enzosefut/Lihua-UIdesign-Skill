@@ -40,6 +40,8 @@ def _keys(items):
             keys.add(item["sha256"])
         if item.get("path"):
             keys.add(str(Path(item["path"]).resolve()))
+        if item.get("source_path"):
+            keys.add(str(Path(item["source_path"]).resolve()))
         keys.update(_keys(item.get("sources", [])))
     return keys
 

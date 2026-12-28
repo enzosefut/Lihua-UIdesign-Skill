@@ -171,6 +171,8 @@ def impact(task, source):
         run = read_json(file)
         if run.get("status") == "accepted":
             refs = {Path(item["path"]).resolve() for item in run.get("inputs", [])}
+            refs.update(Path(item["source_path"]).resolve() for item in run.get("inputs", [])
+                        if item.get("role") == "gallery" and item.get("source_path"))
             if run.get("captures"):
                 refs.add(Path(run["art"]["image"]).resolve())
                 refs.add(file.parent / "raw.png")
