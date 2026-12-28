@@ -2,6 +2,11 @@
 
 ## 未发布
 
+### 2026-12-28 · 补充设计系统公开仓库和安装入口
+
+- 在 `SKILL.md` 和 [README.md](README.md#安装) 补充[梨花 App 设计系统仓库](https://github.com/enzosefut/lihua-design-system)。列出两个 Skill 的下载链接和安装目录，方便同事从 GitHub 获取配套版本。App 图库继续通过团队网盘单独同步。
+- 实际下载设计系统 ZIP，解压后 825 个文件与本地一致，400 张组件切图、14 条规则校验通过。UI 技能格式、安装链接、作者署名及原有 70 项测试通过。
+
 ### 2026-12-28 · 团队安装与 Jinglin 署名
 
 - 新增 [README.md](README.md)，在 `SKILL.md` 中标注作者 Jinglin。说明团队须另备梨花 App 设计系统 Skill 和 App 图库，列出安装方法、设计示例和资料使用范围。保留 OJO 原许可，不为整套技能新增公开许可。

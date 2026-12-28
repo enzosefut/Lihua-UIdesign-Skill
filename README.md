@@ -6,11 +6,16 @@
 
 ## 安装
 
-**本仓库只包含 UI 设计 Skill。** 开始前，请向团队另外获取 **梨花 App 设计系统 Skill**（`lihua-design-system`）和 **App 图库文件夹**（`APP UI图库`）。
+从 GitHub 安装 **UI 设计 Skill** 和 **梨花 App 设计系统 Skill**，再从团队网盘同步 **App 图库**。设计系统提供组件约束、样式、变量和全量组件切图，App 图库提供现有页面截图。
 
 ### 1. 安装两个 Skill
 
-把本仓库和梨花 App 设计系统 Skill 分别解压到 `~/.codex/skills/`，保留两个文件夹的完整内容。确认各自的第一层就能看到 `SKILL.md`。设计系统提供组件约束、样式、变量和全量组件切图。
+| 公开仓库 | 下载 | 安装文件夹名 |
+| --- | --- | --- |
+| [梨花 UI 设计](https://github.com/enzosefut/Lihua-UIdesign-Skill) | [下载 UI 设计 ZIP](https://github.com/enzosefut/Lihua-UIdesign-Skill/archive/refs/heads/main.zip) | `lihua-ui-design-precision-image` |
+| [梨花 App 设计系统](https://github.com/enzosefut/lihua-design-system) | [下载设计系统 ZIP](https://github.com/enzosefut/lihua-design-system/archive/refs/heads/main.zip) | `lihua-design-system` |
+
+解压两个 ZIP，把各自包含 `SKILL.md` 的文件夹改成表中的名称，再完整放入 `~/.codex/skills/`。两个文件夹应当并列，路径如下。
 
 ```text
 ~/.codex/skills/
